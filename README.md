@@ -20,17 +20,21 @@ Modelo campeón: **R(2+1)D 3D (augmentation `versatile`) + cabeza temporal Trans
 (`SEQ_r2plus1d_versatile`). Métrica principal: **mAP** (sin umbral); los umbrales se ajustan en
 validación, nunca en test.
 
-| Clase | mAP test (in-dist) | mAP held-out (cages nuevos C4) | Uso recomendado |
-|---|---|---|---|
-| Onnest | 0.995 | 0.977 | ✅ Fiable |
-| Offnest | 0.993 | 0.644 | ✅ Fiable en cohortes conocidas · ⚠️ recalibrar en cohortes nuevas |
-| Eat_drink | 0.961 | 0.724 | ✅ Fiable en cohortes conocidas · ⚠️ recalibrar en cohortes nuevas |
-| ABN | 0.895 | 0.790 | ✅ Con calibración (recall OOD a 0.5 solo 0.28) |
-| Selfgrooming | 0.727 | 0.773 | ⚠️ Usable con precaución |
-| Build | 0.707 | 0.614 | ⚠️ Usable con precaución |
-| Groomingpups | 0.376 | 0.075 | ❌ No fiable (mejor variante: three-stream + MS-TCN, 0.567) |
-| Carryingpups | 0.002 | 0.001 | ❌ No usar — anotar manualmente |
-| Kicking | n/a | n/a | ❌ No usar — ~292 frames de entrenamiento, sin soporte en test |
+La columna **Sesgo LBN vs CONT** sale de [`condition_bias_report.md`](behavior_trainer/results/condition_bias_report.md).
+Indica si el error del modelo es distinto según la condición, lo que deformaría la comparación biológica
+aunque el mAP sea alto.
+
+| Clase | mAP test (in-dist) | mAP held-out (cages C4) | Sesgo LBN vs CONT (% tiempo, test) | Uso para comparar LBN vs CONT |
+|---|---|---|---|---|
+| Onnest | 0.995 | 0.977 | Ninguno (error < 1 pt en ambas) | ✅ Fiable |
+| Offnest | 0.993 | 0.644 | Ninguno en test · sobreestimado en held-out | ✅ Fiable en cohortes conocidas · ⚠️ recalibrar en nuevas |
+| ABN | 0.895 | 0.790 | Infraestimado, más en CONT | ⚠️ Con calibración |
+| Eat_drink | 0.961 | 0.724 | **+10 pts solo en LBN**: borra la diferencia real (CONT come más) | ❌ No usar para LBN vs CONT sin corregir |
+| Selfgrooming | 0.727 | 0.773 | Infraestimado en LBN: el efecto LBN > CONT sale reducido | ⚠️ Solo la dirección, no el tamaño |
+| Build | 0.707 | 0.614 | Bajo en CONT, alto en LBN: invierte el signo | ❌ No usar para LBN vs CONT |
+| Groomingpups | 0.376 | 0.075 | No detecta lo que pasa en LBN | ❌ No fiable |
+| Carryingpups | 0.002 | 0.001 | — | ❌ No usar, anotar manualmente |
+| Kicking | n/a | n/a | — | ❌ No usar (~292 frames de entrenamiento) |
 
 - **mAP medio (sin background):** 0.707 in-dist · 0.711 con ensemble por clase · **0.575 en held-out OOD**.
 - **Lo que limita ahora son los datos, no la arquitectura**: las clases frecuentes están saturadas y las
@@ -48,6 +52,7 @@ Informes detallados en [`behavior_trainer/results/`](behavior_trainer/results/):
 | `ensemble_report.md` | Ensemble por clase |
 | `heldout_report_*.md` | Generalización OOD |
 | `autocalib_report_*.md`, `calib_*.md` | Calibración |
+| `condition_bias_report.md` | Sesgo del modelo entre condiciones (LBN vs CONT) |
 
 ---
 
@@ -95,6 +100,15 @@ conda env create -f environment.yml     # Python 3.10, torch 2.x, CUDA 12.1
 conda activate behavior
 pip install -e .
 ```
+**Si conda o pip fallan con `CERTIFICATE_VERIFY_FAILED`** (red que inspecciona HTTPS), pip puede usar
+los certificados de Windows con `--use-feature=truststore`. Esta es la alternativa que funciona en este PC:
+un venv que reutiliza el torch del Python base de Anaconda.
+```powershell
+python -m venv --system-site-packages $HOME\.venvs\lbn-behavior
+$py = "$HOME\.venvs\lbn-behavior\Scripts\python.exe"
+& $py -m pip install --use-feature=truststore "lightning>=2.2" "kornia>=0.7" "hydra-core>=1.3" tensorboard h5py fastapi uvicorn
+& $py -m pip install --no-deps --no-build-isolation -e behavior_trainer
+```
 
 ### 3.2 `deg` — DeepEthogram (solo para el pipeline legado o la GUI de anotación)
 Requiere CUDA 11.x y conda.
@@ -118,7 +132,35 @@ Los modelos preentrenados no están en el repositorio; se envían bajo petición
 Todos los comandos se ejecutan desde `behavior_trainer/` con `conda activate behavior`.
 Detalle completo en [`behavior_trainer/README.md`](behavior_trainer/README.md).
 
-### 4.1 Reproducir el campeón
+### 4.1 Predecir vídeos nuevos (sin anotar)
+```bash
+python -m behavior_trainer.predict --videos "G:/LBN/Videos_supp_cohorte_4_1hour" --out predictions/cohorte4
+```
+- **Entrada:** carpetas (búsqueda recursiva) o ficheros `.mp4`/`.avi`. Los `.avi` brutos se leen
+  directamente, sin convertirlos, y los frames corruptos se rellenan.
+- **Salida por vídeo:**
+  - `<video>_predictions.csv`: 0/1 por frame y clase;
+  - `<video>_probs.csv`: probabilidades;
+  - un `.npz` con los logits.
+- **Salida del lote:**
+  - `summary.csv`: por vídeo y clase, % de tiempo, bouts y duración media, con la condición y la
+    cage extraídas del nombre;
+  - `run_info.json`: modelo, umbrales y ajustes usados.
+- **Umbrales:** `--thresholds val` (por defecto, umbrales de validación), `fixed` o `auto`. `auto`
+  calibra sin etiquetas sobre **todos los vídeos juntos**. Nunca lo lances por condición: igualaría
+  las tasas de LBN y CONT.
+- Cambiar de umbrales tarda segundos, porque reutiliza los logits guardados.
+- **Verificado:** da las mismas predicciones que el pipeline de evaluación (Δ máx. 1e-4 en logit).
+- **Velocidad:** unos 45 frames/s en una RTX 3070 Ti, es decir, unos 40 min por vídeo de 1 h.
+
+### 4.2 Sesgo del modelo entre condiciones
+```bash
+python -m behavior_trainer.condition_bias      # -> results/condition_bias_report.md
+```
+Compara, en los vídeos anotados de test y held-out, la diferencia LBN − CONT real con la que da el modelo.
+Repítelo con cada modelo nuevo antes de usarlo para sacar conclusiones biológicas.
+
+### 4.3 Reproducir el campeón
 Estos comandos se reconstruyeron a partir de los overrides de Hydra guardados en `outputs/`.
 
 ```bash
@@ -140,7 +182,7 @@ python -m behavior_trainer.apply_temporal src_feat=r2plus1d_versatile out_feat=S
     ckpt=results/checkpoints/temporal_r2plus1d_versatile_transformer/last.ckpt
 ```
 
-### 4.2 Evaluar, calibrar y comparar
+### 4.4 Evaluar, calibrar y comparar
 ```bash
 python -m behavior_trainer.heldout_eval feat=SEQ_heldout_champion            # métricas OOD
 python -m behavior_trainer.auto_calibrate feat=SEQ_heldout_champion train_feat=r2plus1d_versatile
@@ -148,7 +190,7 @@ python -m behavior_trainer.build_ensemble                                     # 
 python -m behavior_trainer.compare                                            # leaderboard (results/runs.sqlite)
 ```
 
-### 4.3 Revisar visualmente
+### 4.5 Revisar visualmente
 ```bash
 python -m behavior_trainer.webapp.app      # http://127.0.0.1:8000 — vídeo + etograma predicho vs real
 ```

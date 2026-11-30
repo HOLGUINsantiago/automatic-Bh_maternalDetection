@@ -21,6 +21,45 @@ import torch
 from .models.temporal_head import build_temporal_head
 
 
+# Head kwargs used when the temporal heads were trained (configs/config_temporal*.yaml defaults).
+HEAD_KWARGS = {
+    "transformer": dict(d_model=256, nhead=8, num_layers=4, dropout=0.2),
+    "mstcn": dict(num_stages=4, num_layers=10, channels=64, dropout=0.5),
+}
+
+
+def load_temporal_head(ckpt_path: str, kind: str, in_dim: int, num_classes: int, device) -> torch.nn.Module:
+    """Build a temporal head with its training kwargs and load the Lightning checkpoint (strict)."""
+    head = build_temporal_head(kind, in_dim=in_dim, num_classes=num_classes, **HEAD_KWARGS[kind])
+    state = torch.load(ckpt_path, map_location="cpu")["state_dict"]
+    state = {k[len("model."):]: v for k, v in state.items() if k.startswith("model.")}
+    head.load_state_dict(state)
+    return head.eval().to(device)
+
+
+@torch.no_grad()
+def run_temporal_head(head, x: torch.Tensor, chunk: int = 8000, ov: int = 1000) -> torch.Tensor:
+    """Apply the head to x (1, T, K) -> (1, K, T). For sequences longer than the transformer's
+    positional limit, process OVERLAPPING windows and average the overlaps (fixes 1-hour sessions)."""
+    T = x.shape[1]
+    if T <= chunk:
+        return head(x)[-1]
+    step = chunk - ov
+    acc, cnt = None, torch.zeros(T, device=x.device)
+    s = 0
+    while s < T:
+        e = min(s + chunk, T)
+        seg = head(x[:, s:e, :])[-1]
+        if acc is None:
+            acc = torch.zeros(1, seg.shape[1], T, device=x.device)
+        acc[:, :, s:e] += seg
+        cnt[s:e] += 1
+        if e == T:
+            break
+        s += step
+    return acc / cnt.clamp(min=1)
+
+
 def _pkg_root():
     return os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 
@@ -42,43 +81,15 @@ def main():
     K = int(np.load(files[0])["labels"].shape[1])
     in_dim = int(np.load(files[0])["logits"].shape[1])
 
-    # build head with the same kwargs used in training (transformer defaults)
-    head_kwargs = dict(d_model=256, nhead=8, num_layers=4, dropout=0.2) if kind == "transformer" \
-        else dict(num_stages=4, num_layers=10, channels=64, dropout=0.5)
-    head = build_temporal_head(kind, in_dim=in_dim, num_classes=K, **head_kwargs)
-
-    state = torch.load(ckpt_path, map_location="cpu")["state_dict"]
-    state = {k[len("model."):]: v for k, v in state.items() if k.startswith("model.")}
-    head.load_state_dict(state)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    head.eval().to(device)
+    head = load_temporal_head(ckpt_path, kind, in_dim, K, device)
     print(f"[apply_temporal] {kind} loaded from {ckpt_path}; {len(files)} videos {src} -> {out}")
-
-    def run_head(x, chunk=8000, ov=1000):
-        """Apply the head; for sequences longer than the transformer's positional limit, process in
-        OVERLAPPING windows and average the overlaps (length-agnostic; fixes 1-hour sessions)."""
-        T = x.shape[1]
-        if T <= chunk:
-            return head(x)[-1]                                   # (1, K, T)
-        step = chunk - ov
-        acc, cnt = None, torch.zeros(T, device=x.device)
-        s = 0
-        while s < T:
-            e = min(s + chunk, T)
-            seg = head(x[:, s:e, :])[-1]                          # (1, K, e-s)
-            if acc is None:
-                acc = torch.zeros(1, seg.shape[1], T, device=x.device)
-            acc[:, :, s:e] += seg; cnt[s:e] += 1
-            if e == T:
-                break
-            s += step
-        return acc / cnt.clamp(min=1)
 
     with torch.no_grad():
         for i, f in enumerate(files):
             d = np.load(f, allow_pickle=True)
             x = torch.from_numpy(d["logits"].astype(np.float32)).unsqueeze(0).to(device)  # (1,T,K)
-            refined = run_head(x).squeeze(0).transpose(0, 1).cpu().numpy()                 # (T,K)
+            refined = run_temporal_head(head, x).squeeze(0).transpose(0, 1).cpu().numpy()                 # (T,K)
             np.savez_compressed(os.path.join(out_dir, os.path.basename(f)),
                                 logits=refined.astype(np.float32),
                                 labels=d["labels"], split=str(d["split"]))

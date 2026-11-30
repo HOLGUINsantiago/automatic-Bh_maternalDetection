@@ -1,0 +1,40 @@
+{
+  "source_feat": "SEQ_r2plus1d_versatile",
+  "class_names": [
+    "background",
+    "Onnest",
+    "Offnest",
+    "ABN",
+    "Carryingpups",
+    "Selfgrooming",
+    "Eat_drink",
+    "Kicking",
+    "Groomingpups",
+    "Build"
+  ],
+  "val_thresholds": [
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5
+  ],
+  "train_priors": [
+    1.2e-05,
+    0.596772,
+    0.403637,
+    0.238118,
+    0.002825,
+    0.068759,
+    0.250339,
+    4.1e-05,
+    0.026893,
+    0.04213
+  ],
+  "created": "2026-11-30 10:29"
+}

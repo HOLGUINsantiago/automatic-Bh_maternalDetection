@@ -132,3 +132,24 @@ def build_honest_report(probs: np.ndarray, labels: np.ndarray, class_names: List
         vt = prf_at_thresholds(probs, labels, val_thresholds)
     return HonestReport(class_names=class_names, mAP=ma["mAP"], auroc=ma["auroc"],
                         fixed=fixed, val_thresh=vt, thresholds_used=val_thresholds)
+
+
+def conservative_val_thresholds(probs: np.ndarray, labels: np.ndarray, beta: float = 2.0) -> np.ndarray:
+    """Per-class decision thresholds fitted on VALIDATION, overriding the default 0.5 only where it
+    genuinely helps: the class must be UNDER-detected at 0.5 (val recall < 0.5) AND the
+    recall-favouring F-beta threshold must stay reasonably precise (val precision >= 0.5).
+    Otherwise keep 0.5 (a low threshold on weak classes just explodes false positives).
+    Used for deployment ethograms (webapp + predict)."""
+    K = probs.shape[1]
+    thr = np.full(K, 0.5, dtype=np.float32)
+    tstar = optimal_thresholds(probs, labels, beta=beta)
+    for k in range(K):
+        pos = labels[:, k] == 1
+        if pos.sum() == 0:
+            continue
+        rec05 = ((probs[:, k] >= 0.5) & pos).sum() / max(1, pos.sum())
+        sel = probs[:, k] >= tstar[k]
+        prec_s = (sel & pos).sum() / max(1, sel.sum())
+        if rec05 < 0.5 and prec_s >= 0.5 and tstar[k] < 0.5:
+            thr[k] = float(tstar[k])
+    return thr

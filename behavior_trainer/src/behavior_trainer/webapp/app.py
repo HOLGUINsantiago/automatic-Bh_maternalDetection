@@ -67,7 +67,7 @@ def _val_thresholds(feat: str):
     current model — a low threshold on weak classes just explodes false positives.)"""
     if feat in _THRESH:
         return _THRESH[feat]
-    from ..metrics import optimal_thresholds
+    from ..metrics import conservative_val_thresholds
     ps, ys = [], []
     for f in glob.glob(os.path.join(FEATURES_DIR, feat, "*.npz")):
         if os.path.basename(f).startswith("_"):
@@ -77,20 +77,9 @@ def _val_thresholds(feat: str):
             continue
         ps.append(1.0 / (1.0 + np.exp(-d["logits"].astype(np.float32))))
         ys.append((d["labels"] > 0).astype(np.int8))
-    K = len(CLASS_NAMES)
-    thr = np.full(K, 0.5, dtype=np.float32)
+    thr = np.full(len(CLASS_NAMES), 0.5, dtype=np.float32)
     if ps:
-        P = np.concatenate(ps, 0); Y = np.concatenate(ys, 0)
-        tstar = optimal_thresholds(P, Y, beta=2.0)
-        for k in range(K):
-            if Y[:, k].sum() == 0:
-                continue
-            p05 = P[:, k] >= 0.5
-            rec05 = (p05 & (Y[:, k] == 1)).sum() / max(1, (Y[:, k] == 1).sum())
-            ps_ = P[:, k] >= tstar[k]
-            prec_s = (ps_ & (Y[:, k] == 1)).sum() / max(1, ps_.sum())
-            if rec05 < 0.5 and prec_s >= 0.5 and tstar[k] < 0.5:
-                thr[k] = float(tstar[k])   # under-detected at 0.5 AND custom stays precise
+        thr = conservative_val_thresholds(np.concatenate(ps, 0), np.concatenate(ys, 0))
     _THRESH[feat] = thr
     return thr
 
