@@ -1,0 +1,12 @@
+# Anti-frequency-gaming recipe (the P2 fixes baked in from the start).
+loss_weight_exp: 0.75    # pos_weight = (neg/pos)**exp
+loss_weight_max: 15.0    # cap so ultra-rare classes can't hijack the gradient
+loss_gamma: 1.5          # focal focus on hard examples
+label_smoothing: 0.05
+oversampling_exp: 0.35   # rare-aware WeightedRandomSampler strength
+
+lr: 1.0e-4
+weight_decay: 1.0e-4
+min_lr: 1.0e-7
+plateau_patience: 5
+plateau_factor: 0.5

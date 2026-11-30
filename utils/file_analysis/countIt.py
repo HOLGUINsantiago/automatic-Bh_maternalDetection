@@ -2,7 +2,7 @@ import os
 import pandas as pd
 
 # Ruta base
-base_dir = r'D:\LBN\Maternal_auto_classification_train_deepethogram\DATA'
+base_dir = r'G:\LBN\Maternal_auto_classification_train_deepethogram\DATA'
 
 # Inicializar contadores por grupo
 counts_cont = None
@@ -17,9 +17,10 @@ for root, _, files in os.walk(base_dir):
             file_path = os.path.join(root, file)
             df = pd.read_csv(file_path)
 
-            # Quitar primera columna si es un índice sin nombre
-            if df.columns[0] == '':
-                df = df.iloc[:, 1:]
+            # Quitar columnas de índice exportadas por pandas (por ejemplo 'Unnamed: 0').
+            unnamed_cols = [c for c in df.columns if str(c).startswith('Unnamed')]
+            if unnamed_cols:
+                df = df.drop(columns=unnamed_cols)
 
             # Sumar los valores por columna
             counts = df.sum()

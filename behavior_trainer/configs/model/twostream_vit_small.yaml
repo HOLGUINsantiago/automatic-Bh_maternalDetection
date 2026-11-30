@@ -1,0 +1,6 @@
+# ViT-Small two-stream. Data-hungry: pair with augmentation=strong and expect more epochs.
+# For small data consider deit3_small_patch16_224.fb_in22k_ft_in1k or convnext as alternatives.
+backbone: vit_small_patch16_224
+pretrained: true
+drop_rate: 0.1
+flow_weight: 1.5

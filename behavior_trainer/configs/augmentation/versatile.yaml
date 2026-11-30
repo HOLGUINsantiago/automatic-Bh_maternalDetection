@@ -1,0 +1,15 @@
+# OOD-oriented augmentation: aggressive photometric + occlusion + mild geometry to buy
+# robustness to new cages/lighting/position (proxy for the cage-disjoint generalization we
+# aren't testing yet). Still behaviour-safe: no vertical flip, moderate rotation/scale.
+LR: 0.5
+UD: 0.0
+degrees: 8
+scale: 0.15        # random zoom +/-15%
+translate: 0.08    # random shift +/-8%
+brightness: 0.30
+contrast: 0.30
+saturation: 0.10
+hue: 0.05
+blur: 0.40
+grayscale: 0.10
+cutout: 0.25       # random erasing (occlusion robustness)

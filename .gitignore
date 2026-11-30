@@ -8,3 +8,30 @@
 .RData
 .Rhistory
 __pycache__
+
+# --- Artefactos pesados (viven en disco, no en git) ---
+*.avi
+*.pth
+*.npy
+*.npz
+*.pkl
+*.sqlite
+*.egg-info/
+events.out.tfevents.*
+
+# Runs de entrenamiento / inferencia (se generan, no se versionan)
+Maternal_auto_classification_train_deepethogram/models/
+Maternal_auto_classification_infer/models/
+Maternal_auto_classification_infer/DATA/
+modeles/
+default/
+**/gui_logs/
+behavior_trainer/outputs/
+behavior_trainer/tb/
+behavior_trainer/results/checkpoints/
+behavior_trainer/results/features/
+
+# Vídeos y datos de held-out
+heldout_test/DATA/
+Videos supp cohorte 4_1min/
+Videos_supp_cohorte_4_1hour/

@@ -1,0 +1,10 @@
+# Three-stream (the idea you asked about): appearance (RGB-2D) + explicit flow (2D) +
+# learned spatiotemporal (RGB-3D). Heaviest option -- watch VRAM on 8GB (lower trainer.batch_size
+# to 4 if OOM). Run the ablation: does the flow2d stream still help once rgb3d is present?
+name: threestream_r3d
+pretrained: true
+drop_rate: 0.25
+streams:
+  - {type: spatial2d, backbone: resnet50,     weight: 1.0}
+  - {type: flow2d,    backbone: resnet50,     weight: 1.5}
+  - {type: rgb3d,     backbone: r2plus1d_18,  weight: 1.0}

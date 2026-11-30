@@ -1,0 +1,37 @@
+# Stage-2 temporal head training (runs on cached per-frame feature sequences).
+#   python -m behavior_trainer.train_temporal --config-name config_temporal feat_name=slow_r50_versatile
+seed: 1337
+class_names: [background, Onnest, Offnest, ABN, Carryingpups, Selfgrooming, Eat_drink, Kicking, Groomingpups, Build]
+
+feat_name: slow_r50_versatile   # feature cache under results/features/<feat_name>/ (from extract_features)
+window: 2000                    # training window in frames. Transformer is O(T^2) -> keep bounded.
+
+temporal:
+  kind: transformer             # transformer (default, as requested) | mstcn
+  kwargs:                       # Transformer encoder over the frame sequence (global attention)
+    d_model: 256
+    nhead: 8
+    num_layers: 4
+    dropout: 0.2
+  # MS-TCN alternative (linear-time, cleaner bouts): kind=mstcn with
+  #   kwargs: {num_stages: 4, num_layers: 10, channels: 64, dropout: 0.5}
+
+# loss / recipe
+loss_weight_exp: 0.75
+loss_weight_max: 15.0
+loss_gamma: 1.5
+smooth_weight: 0.15             # T-MSE temporal smoothing (clean bouts). 0 = off.
+
+# optim
+lr: 5.0e-4
+weight_decay: 1.0e-4
+min_lr: 1.0e-6
+plateau_patience: 6
+plateau_factor: 0.5
+
+# trainer
+batch_size: 8
+num_workers: 2
+max_epochs: 60
+patience: 10
+early_stopping: true

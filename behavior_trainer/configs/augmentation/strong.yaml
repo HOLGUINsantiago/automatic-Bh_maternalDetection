@@ -1,0 +1,13 @@
+# Stronger augmentation for data-hungry backbones (ViT) or overfitting runs.
+LR: 0.5
+UD: 0.0
+degrees: 10
+scale: 0.10
+translate: 0.05
+brightness: 0.25
+contrast: 0.25
+saturation: 0.1
+hue: 0.05
+blur: 0.4
+grayscale: 0.1
+cutout: 0.15

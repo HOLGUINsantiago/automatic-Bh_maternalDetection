@@ -1,0 +1,24 @@
+# EXPANDED training: original cohort + 31 short held-out clips (new cages C4-*) merged in.
+# The 2 one-hour sessions are EXCLUDED (214k mostly-common frames would swamp training).
+# NOTE: the current held-out is now IN training -> it is no longer a valid OOD test. The next OOD
+# must come from a FRESH cohort (cage-disjoint). The 'test' split here is the original intra-cohort test.
+data_path: G:/LBN/Maternal_auto_classification_train_deepethogram/DATA
+data_roots: [G:/LBN/heldout_test/DATA]                 # extra roots merged for record discovery
+split_file: G:/LBN/Maternal_auto_classification_train_deepethogram/SPLITS/split_expanded.yaml
+class_names: [background, Onnest, Offnest, ABN, Carryingpups, Selfgrooming, Eat_drink, Kicking, Groomingpups, Build]
+
+num_flows: 10
+resize: 224
+flow_generator: MotionNet
+flow_checkpoint: G:/LBN/Maternal_auto_classification_train_deepethogram/models/260401_184909_flow_generator_train/lightning_checkpoints/last.ckpt
+flow_div: 10.0
+
+train_stride: 3
+eval_stride: 20
+test_stride: 3
+extract_stride: 4
+samples_per_epoch: 20000
+
+normalization:
+  mean: [0.4214, 0.4270, 0.3659]
+  std: [0.2244, 0.2268, 0.2234]

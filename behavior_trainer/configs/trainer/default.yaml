@@ -1,0 +1,9 @@
+# Trainer / hardware knobs. num_workers=0 is crash-proof on low-page-file Windows but slow;
+# 4 is much faster. precision 16-mixed halves VRAM on the RTX 3070 Ti (8GB).
+batch_size: 8
+num_workers: 4
+max_epochs: 40
+precision: 16-mixed
+early_stopping: true
+patience: 8
+limit_train_batches: 1.0

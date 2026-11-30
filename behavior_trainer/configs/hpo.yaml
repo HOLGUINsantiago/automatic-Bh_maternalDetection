@@ -1,0 +1,21 @@
+# Optuna sweep over architectures + hyperparameters. Run with:
+#   python -m behavior_trainer.train --config-name hpo -m
+# train.main() returns val/test mAP (maximised). Results land in the SQLite registry.
+defaults:
+  - config
+  - override hydra/sweeper: optuna
+
+hydra:
+  sweeper:
+    sampler:
+      _target_: optuna.samplers.TPESampler
+      seed: 1337
+    direction: maximize
+    n_trials: 24
+    n_jobs: 1
+    params:
+      model: choice(twostream_resnet50, twostream_convnext_tiny, twostream_vit_small)
+      augmentation: choice(behavior_safe, strong)
+      recipe.loss_gamma: choice(1.0, 1.5, 2.0)
+      recipe.loss_weight_exp: interval(0.5, 1.0)
+      recipe.lr: tag(log, interval(1e-5, 3e-4))

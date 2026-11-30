@@ -56,17 +56,17 @@ project:
   - Groomingpups
   - Build
   config_file: project_config.yaml
-  data_path: D:\LBN\Maternal_auto_classification_train_deepethogram\DATA
+  data_path: G:\LBN\Maternal_auto_classification_train_deepethogram\DATA
   labeler: null
-  model_path: D:\LBN\Maternal_auto_classification_train_deepethogram\models
+  model_path: G:\LBN\Maternal_auto_classification_train_deepethogram\models
   name: Maternal_auto_classification
-  path: D:\LBN\Maternal_auto_classification_train_deepethogram
-  pretrained_path: D:\LBN\Maternal_auto_classification_train_deepethogram\models\pretrained_models
+  path: G:\LBN\Maternal_auto_classification_train_deepethogram
+  pretrained_path: G:\LBN\Maternal_auto_classification_train_deepethogram\models\pretrained_models
 reload:
   latest: false
   overwrite_cfg: false
 run:
-  dir: D:\LBN\Maternal_auto_classification_train_deepethogram\gui_logs\250602_091204
+  dir: G:\LBN\Maternal_auto_classification_train_deepethogram\gui_logs\250602_091204
   model: null
   type: gui
 sequence:
@@ -75,10 +75,17 @@ split:
   file: null
   reload: true
   train_val_test:
-  - 0.9
+  - 0.75
+  - 0.15
   - 0.1
-  - 0.0
 train:
-  loss_weight_exp: 1.0
+  loss_weight_exp: 1.5
+  num_epochs: 180
+  oversampling_exp: 0.2
+  scheduler: plateau
+  steps_per_epoch:
+    test: 50
+    train: 300
+    val: 300
 unlabeled_alpha: 0.1
 vertical_arrow_jump: 3

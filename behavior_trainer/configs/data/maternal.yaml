@@ -1,0 +1,21 @@
+# Reuses the existing DeepEthogram DATA + splits unchanged.
+data_path: G:/LBN/Maternal_auto_classification_train_deepethogram/DATA
+split_file: G:/LBN/Maternal_auto_classification_train_deepethogram/SPLITS/split_7.yaml
+class_names: [background, Onnest, Offnest, ABN, Carryingpups, Selfgrooming, Eat_drink, Kicking, Groomingpups, Build]
+
+num_flows: 10          # flow generator outputs num_flows; input stack = num_flows + 1 frames
+resize: 224
+flow_generator: MotionNet
+flow_checkpoint: G:/LBN/Maternal_auto_classification_train_deepethogram/models/260401_184909_flow_generator_train/lightning_checkpoints/last.ckpt
+flow_div: 10.0
+
+train_stride: 3        # sample every Nth frame for training (speed); 1 = every frame
+eval_stride: 20        # VAL stride (runs every epoch -> keep coarse/fast)
+test_stride: 3         # TEST stride (runs once at the end -> thorough for real comparable mAP)
+extract_stride: 4      # stride for stage-2 feature caching (all splits). Behaviours are slow -> 4 is fine.
+samples_per_epoch: 20000   # WeightedRandomSampler draws this many rare-aware samples/epoch
+
+# per-project normalization (from project_config.yaml)
+normalization:
+  mean: [0.4214, 0.4270, 0.3659]
+  std: [0.2244, 0.2268, 0.2234]

@@ -1,0 +1,31 @@
+# MS-TCN temporal head with STRONG smoothing -> learned clean bouts (less fragmentation).
+seed: 1337
+class_names: [background, Onnest, Offnest, ABN, Carryingpups, Selfgrooming, Eat_drink, Kicking, Groomingpups, Build]
+
+feat_name: r2plus1d_versatile
+window: 2000
+
+temporal:
+  kind: mstcn                   # segmentation specialist: dilated convs + multi-stage + T-MSE
+  kwargs:
+    num_stages: 4
+    num_layers: 10
+    channels: 64
+    dropout: 0.5
+
+loss_weight_exp: 0.75
+loss_weight_max: 15.0
+loss_gamma: 1.5
+smooth_weight: 0.6             # STRONG T-MSE -> learn continuous bouts (was 0.15)
+
+lr: 5.0e-4
+weight_decay: 1.0e-4
+min_lr: 1.0e-6
+plateau_patience: 6
+plateau_factor: 0.5
+
+batch_size: 8
+num_workers: 2
+max_epochs: 60
+patience: 12
+early_stopping: true

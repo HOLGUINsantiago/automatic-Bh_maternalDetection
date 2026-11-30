@@ -1,0 +1,7 @@
+{
+  "mAP_class_mean_nobg": 0.6942967855930533,
+  "auroc_class_mean_nobg": 0.9698196811808573,
+  "f1_fixed0.5_class_mean_nobg": 0.5768086803502868,
+  "f1_valthresh_class_mean_nobg": 0.592772105500838,
+  "recall_valthresh_class_mean_nobg": 0.6595658937704756
+}

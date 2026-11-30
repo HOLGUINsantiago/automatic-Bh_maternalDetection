@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>behavior_trainer — GUI</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --fg:#e6e8ec; --mut:#9aa3b2; --acc:#4C78A8; --line:#2a2f3a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif; }
+  header { padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; }
+  header b { color:#fff; } .tabs { margin-left:auto; display:flex; gap:6px; }
+  .tab { padding:6px 12px; border-radius:6px; cursor:pointer; color:var(--mut); }
+  .tab.active { background:var(--acc); color:#fff; }
+  .wrap { display:grid; grid-template-columns:280px 1fr; height:calc(100vh - 49px); }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow:auto; padding:10px; }
+  aside select, aside input { width:100%; background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; margin-bottom:8px; }
+  .vid { padding:6px 8px; border-radius:6px; cursor:pointer; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .vid:hover { background:var(--panel2); } .vid.sel { background:var(--acc); color:#fff; }
+  .vid .sp { color:var(--mut); font-size:11px; } .vid.sel .sp { color:#dbe7f5; }
+  main { overflow:auto; padding:16px; }
+  video { width:100%; max-height:52vh; background:#000; border-radius:8px; }
+  .etho { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .row { display:flex; align-items:center; gap:8px; margin:2px 0; }
+  .row .name { width:110px; font-size:12px; text-align:right; color:var(--mut); }
+  canvas.track { flex:1; height:22px; background:var(--panel2); border-radius:3px; cursor:pointer; display:block; }
+  .legend { color:var(--mut); font-size:12px; margin:6px 0 2px 118px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  .best { color:#54A24B; font-weight:600; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:6px; padding:7px 12px; cursor:pointer; }
+  button.sec { background:var(--panel2); color:var(--fg); border:1px solid var(--line); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:14px; }
+  .muted { color:var(--mut); } code { background:#000; padding:1px 5px; border-radius:4px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <b>behavior_trainer</b> <span class="muted">GUI · revisión de etogramas</span>
+  <div class="tabs">
+    <div class="tab active" data-t="review">Revisión</div>
+    <div class="tab" data-t="board">Leaderboard</div>
+    <div class="tab" data-t="jobs">Jobs</div>
+  </div>
+</header>
+
+<div class="wrap">
+  <aside>
+    <label class="muted">Modelo (features)</label>
+    <select id="feat"></select>
+    <label class="muted">Filtrar split</label>
+    <select id="split"><option value="">todos</option><option>train</option><option>val</option><option>test</option></select>
+    <input id="search" placeholder="buscar video…"/>
+    <div id="vids"></div>
+  </aside>
+
+  <main>
+    <!-- REVIEW -->
+    <section id="review">
+      <div id="empty" class="muted">Elige un video de la izquierda.</div>
+      <video id="player" controls preload="metadata" class="hidden"></video>
+      <div id="etho" class="etho hidden">
+        <div class="legend">▬ arriba = <b>verdad</b> · abajo = <b>predicción</b> (se desvanece si el modelo <b>duda</b>) · franja gris = <b>incertidumbre</b>. Click para saltar.</div>
+        <div class="row" style="margin:2px 0 4px 118px; gap:10px">
+          <span class="muted">umbral predicción:</span>
+          <input id="thr" type="range" min="0.05" max="0.9" step="0.05" value="0.5" style="width:200px"/>
+          <b id="thrv">0.50</b>
+          <button class="sec" id="thrOpt" title="umbral por clase calibrado en val (solo baja de 0.5 donde ayuda de verdad)">por clase (val)</button>
+        </div>
+        <div class="row" style="margin:2px 0 8px 118px; gap:10px">
+          <span class="muted">suavizado (min-bout):</span>
+          <input id="smooth" type="range" min="0" max="3" step="0.1" value="0.5" style="width:200px"/>
+          <b id="smoothv">0.5 s</b>
+          <span class="muted" style="font-size:11px">rellena huecos y quita bouts cortos (limpia frecuencias/bouts)</span>
+        </div>
+        <div class="row" style="margin:2px 0 8px 118px; gap:10px">
+          <label class="muted"><input id="uncChk" type="checkbox" checked/> mostrar incertidumbre</label>
+          <span class="muted" style="font-size:11px">predicción se desvanece donde el modelo duda; franja gris abajo = zonas de duda (desacuerdo entre cabezas)</span>
+        </div>
+        <div class="row" style="margin:2px 0 4px 118px; gap:8px; align-items:center; flex-wrap:wrap; background:#1a1f2b; padding:6px 8px; border-radius:6px">
+          <label><input id="annoChk" type="checkbox"/> <b>✎ modo anotación</b></label>
+          <button class="sec" id="annoPrefill" title="copiar la predicción actual como punto de partida">pre-rellenar desde predicción</button>
+          <button class="sec" id="annoNextUnc" title="saltar a la próxima zona incierta (más informativa)">→ duda</button>
+          <select id="annoRareCls" style="width:auto" title="clase para buscar candidatos"></select>
+          <button class="sec" id="annoNextRare" title="saltar al próximo candidato de esa clase">→ candidato</button>
+          <button id="annoSave" style="background:#2e7d32">💾 Guardar labels</button>
+          <span class="muted" id="annoProg" style="font-size:11px"></span>
+        </div>
+        <div class="legend" id="annoHint" style="display:none; margin-left:118px">Arrastra en la pista de una clase para <b>marcar</b> (botón izq) o <b>borrar</b> (Shift). Alt = marcar <b>sin etiquetar</b> (−1). Cada clase se edita en su propia fila.</div>
+        <div id="rows"></div>
+      </div>
+    </section>
+
+    <!-- LEADERBOARD -->
+    <section id="board" class="hidden">
+      <div class="card"><b>Leaderboard</b> <span class="muted">— mAP honesto (test). Verde = mejor por columna.</span></div>
+      <div id="boardTbl"></div>
+    </section>
+
+    <!-- JOBS -->
+    <section id="jobs" class="hidden">
+      <div class="card">
+        <b>Lanzar inferencia</b> (extrae features del campeón sobre el dataset)
+        <div style="margin-top:8px"><button onclick="launchInfer()">Correr inferencia</button></div>
+      </div>
+      <div class="card">
+        <b>Lanzar entrenamiento</b>
+        <div class="row" style="margin-top:8px">
+          <select id="tModel" style="width:auto">
+            <option value="clip3d_r2plus1d">clip3d_r2plus1d (3D)</option>
+            <option value="twostream_resnet50">twostream_resnet50</option>
+            <option value="twostream_convnext_tiny">twostream_convnext_tiny</option>
+          </select>
+          <select id="tAug" style="width:auto"><option>versatile</option><option>behavior_safe</option><option>strong</option><option>none</option></select>
+          <input id="tName" placeholder="run_name" style="width:160px"/>
+          <input id="tEp" value="20" style="width:70px" title="max_epochs"/>
+          <button onclick="launchTrain()">Entrenar</button>
+        </div>
+      </div>
+      <div class="card"><b>Jobs</b> <span class="muted">(refresca cada 3s)</span><div id="jobsTbl" style="margin-top:8px"></div></div>
+    </section>
+  </main>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let CLASSES=[], COLORS=[], ETHO=null, VIDS=[], THR=0.5, THRC=[], MODE='global', SMOOTH=0.5, UNC=true;
+let ANNOMODE=false, ANNO=null;   // ANNO: K x N bins, values -1(unlabeled)/0/1
+
+// min-bout smoothing: fill gaps shorter than minLen, then remove bouts shorter than minLen
+function smoothBinary(bin, minLen){
+  if(minLen<=1) return bin;
+  const n=bin.length, a=bin.slice();
+  let i=0; while(i<n){ if(a[i]===0){ let j=i; while(j<n&&a[j]===0)j++; if(i>0&&j<n&&(j-i)<minLen){for(let t=i;t<j;t++)a[t]=1;} i=j;} else i++; }  // fill gaps
+  i=0; while(i<n){ if(a[i]===1){ let j=i; while(j<n&&a[j]===1)j++; if((j-i)<minLen){for(let t=i;t<j;t++)a[t]=0;} i=j;} else i++; }              // remove short bouts
+  return a;
+}
+
+function tab(name){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active', t.dataset.t===name));
+  ['review','board','jobs'].forEach(s=>$('#'+s).classList.toggle('hidden', s!==name));
+  if(name==='board') loadBoard();
+  if(name==='jobs') loadJobs();
+}
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>tab(t.dataset.t));
+
+async function init(){
+  const c = await (await fetch('/api/classes')).json();
+  CLASSES=c.classes; COLORS=c.colors;
+  const v = await (await fetch('/api/videos')).json();
+  const fsel=$('#feat'); fsel.innerHTML=v.feats.map(f=>`<option ${f===v.feat?'selected':''}>${f}</option>`).join('');
+  fsel.onchange=loadVideos; $('#split').onchange=renderVids; $('#search').oninput=renderVids;
+  VIDS=v.videos; renderVids();
+}
+async function loadVideos(){
+  const v = await (await fetch('/api/videos?feat='+$('#feat').value)).json();
+  VIDS=v.videos; renderVids();
+}
+function renderVids(){
+  const sp=$('#split').value, q=$('#search').value.toLowerCase();
+  const list=VIDS.filter(x=>(!sp||x.split===sp)&&(!q||x.key.toLowerCase().includes(q)));
+  $('#vids').innerHTML=list.map(x=>`<div class="vid" data-k="${x.key}">${x.key}<div class="sp">${x.split}${x.has_video?'':' · sin video'}</div></div>`).join('');
+  document.querySelectorAll('.vid').forEach(el=>el.onclick=()=>openVideo(el.dataset.k, el));
+}
+
+async function openVideo(key, el){
+  document.querySelectorAll('.vid').forEach(v=>v.classList.remove('sel')); if(el) el.classList.add('sel');
+  $('#empty').classList.add('hidden'); $('#player').classList.remove('hidden'); $('#etho').classList.remove('hidden');
+  const p=$('#player'); p.src='/video/'+key; p.load();
+  ETHO = await (await fetch('/api/ethogram/'+key+'?feat='+$('#feat').value)).json();
+  THRC = ETHO.thresholds || CLASSES.map(()=>0.5);
+  ANNO = null; if(ANNOMODE) annoInit();   // reset annotations per video
+  buildRows(); p.ontimeupdate=drawPlayhead;
+}
+
+function trackH(){ return ANNOMODE ? 26 : ((UNC&&ETHO.unc)?27:22); }
+function drawTrack(cv){
+  const k=+cv.dataset.k, n=ETHO.n, W=cv.width, col=COLORS[k], g=cv.getContext('2d');
+  g.clearRect(0,0,W,cv.height);
+  const thr = MODE==='perclass' ? (THRC[k]??0.5) : THR;
+  const minLen = Math.round(SMOOTH*ETHO.fps/ETHO.stride);
+  const pred = smoothBinary(ETHO.prob[k].map(p=>p>=thr?1:0), minLen);
+  if(ANNOMODE){
+    const a = ANNO[k];
+    for(let i=0;i<n;i++){
+      const x=Math.floor(i/n*W), w=Math.max(1,Math.ceil(W/n));
+      if(pred[i]){ g.globalAlpha=0.22; g.fillStyle=col; g.fillRect(x,0,w,7); g.globalAlpha=1; } // pred guide (faint)
+      if(a[i]===1){ g.fillStyle=col; g.fillRect(x,9,w,15); }                                    // annotation
+      else if(a[i]===-1){ g.globalAlpha=0.5; g.fillStyle='#555'; g.fillRect(x,9,w,15); g.globalAlpha=1; } // unlabeled
+    }
+    return;
+  }
+  const showUnc = UNC && ETHO.unc; const unc = showUnc?ETHO.unc[k]:null;
+  for(let i=0;i<n;i++){
+    const x=Math.floor(i/n*W), w=Math.max(1,Math.ceil(W/n));
+    if(ETHO.gt[k][i]){ g.fillStyle=col; g.fillRect(x,0,w,10); }
+    if(pred[i]){ const conf=unc?Math.max(0,1-Math.min(1,unc[i]*2)):1; g.globalAlpha=0.30+0.70*conf; g.fillStyle=col; g.fillRect(x,12,w,10); g.globalAlpha=1; }
+    if(unc){ const al=Math.min(1,unc[i]*2.5); if(al>0.05){ g.globalAlpha=al; g.fillStyle='#9aa0a6'; g.fillRect(x,23,w,4); g.globalAlpha=1; } }
+  }
+}
+let DRAG=null;
+function binAtX(cv,e){ const r=cv.getBoundingClientRect(); const f=Math.max(0,Math.min(0.999,(e.clientX-r.left)/r.width)); return Math.floor(f*ETHO.n); }
+function paintRange(k,a,b,val){ const lo=Math.min(a,b),hi=Math.max(a,b); for(let i=lo;i<=hi;i++) ANNO[k][i]=val; }
+function attachTrack(cv, span){
+  const k=+cv.dataset.k;
+  cv.onmousedown=e=>{ if(!ANNOMODE) return; e.preventDefault(); const val=e.shiftKey?0:(e.altKey?-1:1); DRAG={k,val,start:binAtX(cv,e)}; paintRange(k,DRAG.start,DRAG.start,val); drawTrack(cv); };
+  cv.onmousemove=e=>{ if(DRAG&&DRAG.k===k){ paintRange(k,DRAG.start,binAtX(cv,e),DRAG.val); drawTrack(cv); } };
+  cv.onclick=e=>{ if(ANNOMODE) return; const r=cv.getBoundingClientRect(); const t=(e.clientX-r.left)/r.width*span; $('#player').currentTime=t; };
+}
+document.addEventListener('mouseup',()=>{ if(DRAG){ DRAG=null; updateProgress(); } });
+
+function buildRows(){
+  const span = ETHO.n*ETHO.stride/ETHO.fps;
+  $('#rows').innerHTML = CLASSES.map((c,k)=>{
+    const t = MODE==='perclass' ? (THRC[k]??0.5) : THR;
+    return `<div class="row"><div class="name">${c} <span class="muted" style="font-size:10px">${t.toFixed(2)}</span></div><canvas class="track" data-k="${k}"></canvas></div>`;
+  }).join('');
+  const H=trackH();
+  document.querySelectorAll('canvas.track').forEach(cv=>{
+    cv.width=cv.clientWidth||800; cv.height=H; drawTrack(cv); attachTrack(cv, span);
+  });
+  drawPlayhead(); updateProgress();
+}
+
+// ---- annotation mode ----
+function annoInit(){
+  const n=ETHO.n;
+  ANNO = CLASSES.map((c,k)=>{ const gt=ETHO.gt[k]; return gt.some(v=>v>0) ? gt.slice() : new Array(n).fill(0); });
+}
+function annoPrefill(){
+  if(!ANNO) annoInit();
+  const minLen=Math.round(SMOOTH*ETHO.fps/ETHO.stride);
+  CLASSES.forEach((c,k)=>{ if(k===0) return; const thr=MODE==='perclass'?(THRC[k]??0.5):THR; ANNO[k]=smoothBinary(ETHO.prob[k].map(p=>p>=thr?1:0),minLen); });
+  buildRows();
+}
+function seekBin(i){ $('#player').currentTime = i*ETHO.stride/ETHO.fps; }
+function nextUncertain(){
+  if(!ETHO.unc){ alert('este modelo no trae incertidumbre (usa un cache SEQ_*)'); return; }
+  const cur=Math.floor(($('#player').currentTime||0)*ETHO.fps/ETHO.stride), n=ETHO.n;
+  for(let d=1; d<=n; d++){ const i=(cur+d)%n; let mx=0; for(let k=1;k<CLASSES.length;k++) mx=Math.max(mx,ETHO.unc[k][i]||0); if(mx>0.2){ seekBin(i); return; } }
+  alert('no hay más zonas inciertas');
+}
+function nextRare(){
+  const k=+$('#annoRareCls').value; const cur=Math.floor(($('#player').currentTime||0)*ETHO.fps/ETHO.stride), n=ETHO.n;
+  for(let d=1; d<=n; d++){ const i=(cur+d)%n; if((ETHO.prob[k][i]||0)>=0.3){ seekBin(i); return; } }
+  alert('no hay más candidatos de '+CLASSES[k]);
+}
+async function annoSave(){
+  if(!ANNO){ alert('activa el modo anotación primero'); return; }
+  try{
+    const r=await fetch('/api/save_labels',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:ETHO.key,labels:ANNO,stride:ETHO.stride})});
+    const d=await r.json();
+    if(d.saved) alert('Guardado ✓\n'+d.saved+'\nframes: '+d.frames+' | con conducta: '+d.annotated_frames);
+    else alert('error: '+(d.error||'?'));
+  }catch(err){ alert('error guardando: '+err); }
+}
+function populateRare(){ const s=$('#annoRareCls'); if(s.options.length) return; s.innerHTML=CLASSES.map((c,k)=>k===0?'':`<option value="${k}">${c}</option>`).join(''); const gp=CLASSES.indexOf('Groomingpups'); s.value=gp>0?gp:1; }
+function updateProgress(){
+  const el=$('#annoProg'); if(!el) return;
+  if(!ANNOMODE||!ANNO){ el.textContent=''; return; }
+  let bins=0; for(let k=1;k<CLASSES.length;k++){ const a=ANNO[k]; for(let i=0;i<ETHO.n;i++) if(a[i]===1) bins++; }
+  el.textContent = `≈ ${bins*ETHO.stride} frames marcados (calibración: ~150-200 dispersos por cohorte bastan)`;
+}
+let PH=null;
+function drawPlayhead(){
+  const span=ETHO.n*ETHO.stride/ETHO.fps; const t=$('#player').currentTime||0; const frac=Math.max(0,Math.min(1,t/span));
+  document.querySelectorAll('canvas.track').forEach(cv=>{
+    if(!cv._base){ cv._base=cv.getContext('2d').getImageData(0,0,cv.width,cv.height); }
+  });
+  // redraw playhead by re-rendering bars is heavy; instead overlay a div line
+  if(!PH){ PH=document.createElement('div'); PH.style.cssText='position:absolute;width:2px;background:#fff;pointer-events:none;'; $('#etho').style.position='relative'; $('#etho').appendChild(PH); }
+  const first=document.querySelector('canvas.track'); if(!first) return;
+  const r=first.getBoundingClientRect(), er=$('#etho').getBoundingClientRect();
+  PH.style.left=(r.left-er.left + frac*r.width)+'px';
+  PH.style.top=(document.querySelector('#rows').getBoundingClientRect().top-er.top)+'px';
+  PH.style.height=(document.querySelector('#rows').getBoundingClientRect().height)+'px';
+}
+window.addEventListener('resize',()=>{ if(ETHO) buildRows(); });
+
+async function loadBoard(){
+  const d=await (await fetch('/api/leaderboard')).json();
+  if(!d.runs.length){ $('#boardTbl').innerHTML='<div class="muted">Sin runs registrados.</div>'; return; }
+  const cls=d.classes||CLASSES;
+  const focus=['Selfgrooming','Build','Groomingpups','Carryingpups','Eat_drink','ABN'];
+  let best={}; d.runs.forEach(r=>{ best.mAP=Math.max(best.mAP||0,r.mAP); focus.forEach(f=>best[f]=Math.max(best[f]||0,(r.per_class||{})[f]||0)); });
+  const head=`<tr><th>modelo</th><th>mAP</th>${focus.map(f=>`<th>${f.slice(0,8)}</th>`).join('')}</tr>`;
+  const body=d.runs.map(r=>`<tr><td>${r.model}</td><td class="${r.mAP>=best.mAP?'best':''}">${r.mAP.toFixed(3)}</td>`+
+    focus.map(f=>{const v=(r.per_class||{})[f]; const s=v==null?'—':v.toFixed(3); return `<td class="${v!=null&&v>=best[f]?'best':''}">${s}</td>`;}).join('')+`</tr>`).join('');
+  $('#boardTbl').innerHTML=`<table>${head}${body}</table>`;
+}
+
+async function launchInfer(){ const r=await (await fetch('/api/infer',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json(); alert('Job lanzado: '+r.job_id); tab('jobs'); }
+async function launchTrain(){
+  const body={model:$('#tModel').value, augmentation:$('#tAug').value, run_name:$('#tName').value||('gui_'+$('#tModel').value), max_epochs:+$('#tEp').value};
+  const r=await (await fetch('/api/train',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+  alert('Entrenamiento lanzado: '+r.job_id); loadJobs();
+}
+async function loadJobs(){
+  const d=await (await fetch('/api/jobs')).json();
+  $('#jobsTbl').innerHTML = d.jobs.length? `<table><tr><th>job</th><th>estado</th><th>seg</th><th>cmd / último log</th></tr>`+
+    d.jobs.map(j=>`<tr><td>${j.job_id}</td><td class="${j.status==='running'?'':'best'}">${j.status}</td><td>${j.elapsed}</td><td class="muted" style="text-align:left"><code>${j.cmd.split(' ').slice(-3).join(' ')}</code><br>${(j.tail||'').replace(/</g,'&lt;')}</td></tr>`).join('')+`</table>`
+    : '<div class="muted">Sin jobs.</div>';
+}
+$('#thr').oninput=e=>{ MODE='global'; THR=+e.target.value; $('#thrv').textContent=THR.toFixed(2)+' (global)'; if(ETHO) buildRows(); };
+$('#thrOpt').onclick=()=>{ MODE='perclass'; $('#thrv').textContent='por clase (val)'; if(ETHO) buildRows(); };
+$('#smooth').oninput=e=>{ SMOOTH=+e.target.value; $('#smoothv').textContent=SMOOTH.toFixed(1)+' s'; if(ETHO) buildRows(); };
+$('#uncChk').onchange=e=>{ UNC=e.target.checked; if(ETHO) buildRows(); };
+$('#annoChk').onchange=e=>{ ANNOMODE=e.target.checked; $('#annoHint').style.display=ANNOMODE?'block':'none'; if(ANNOMODE){ populateRare(); if(!ANNO&&ETHO) annoInit(); } if(ETHO) buildRows(); };
+$('#annoPrefill').onclick=annoPrefill;
+$('#annoNextUnc').onclick=nextUncertain;
+$('#annoNextRare').onclick=nextRare;
+$('#annoSave').onclick=annoSave;
+setInterval(()=>{ if(!$('#jobs').classList.contains('hidden')) loadJobs(); }, 3000);
+init();
+</script>
+</body>
+</html>

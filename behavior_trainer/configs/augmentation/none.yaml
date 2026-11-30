@@ -1,0 +1,10 @@
+# No augmentation (normalization only). For debugging / parity checks.
+LR: 0.0
+UD: 0.0
+degrees: 0
+brightness: 0.0
+contrast: 0.0
+saturation: 0.0
+hue: 0.0
+blur: 0.0
+grayscale: 0.0

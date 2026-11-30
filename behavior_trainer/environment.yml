@@ -1,0 +1,27 @@
+name: behavior
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - pytorch>=2.2
+  - torchvision
+  - pytorch-cuda=12.1
+  - pip:
+      # --- core (M1/M2): trains + honest eval + Hydra ---
+      - lightning>=2.2
+      - timm>=0.9.16
+      - kornia>=0.7
+      - hydra-core>=1.3
+      - tensorboard
+      - decord
+      - opencv-python
+      - pandas
+      - h5py
+      - scikit-learn
+      - pyyaml
+      # --- optional, install separately (version conflicts with the pins above) ---
+      # Optuna sweep (M2):  pip install hydra-optuna-sweeper   (it pulls a compatible optuna)
+      # 3D/clip backbones (M3):  pip install pytorchvideo fvcore  (may need torch<2.6 wheels)

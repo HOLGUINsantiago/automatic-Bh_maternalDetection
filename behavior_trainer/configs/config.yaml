@@ -1,0 +1,29 @@
+# Root Hydra config — composes data + model + augmentation + recipe + trainer.
+# Override anything from the CLI, e.g.:
+#   python -m behavior_trainer.train model=twostream_convnext_tiny recipe.loss_gamma=2.0
+defaults:
+  - data: maternal
+  - model: twostream_resnet50
+  - augmentation: behavior_safe
+  - recipe: default
+  - trainer: default
+  - _self_
+
+seed: 1337
+run_name: null   # separates checkpoint dirs per experiment; defaults to the model name
+resume: true     # auto-resume training from <ckpt_dir>/last.ckpt if present
+eval_only: false # if true: load ckpt_path, fit val thresholds, evaluate test (no training)
+ckpt_path: null  # checkpoint to load for eval_only (avoid '=' in the path -> Hydra grammar)
+out_name: null   # extract_features: name of the feature cache dir under results/features/
+
+# Hard-negative mining: oversample frames the model confuses for a shortcut-prone class so it
+# learns the fine distinction (e.g. Eat_drink: mouse near the feeder but NOT eating). Off by default.
+#   enable: python -m behavior_trainer.train model=threestream_r3d hardneg.enabled=true
+hardneg:
+  enabled: false
+  cls: [Eat_drink, Build]   # class(es) to mine hard negatives for. Eat_drink: near-food-not-eating;
+                            # Build: on-nest-not-building (99% of Build FPs are Onnest). str or list.
+  feat_source: r2plus1d_versatile   # per-class logit cache under results/features/ to mine from
+  prob_threshold: 0.4       # GT=0 but model prob >= this -> a confused frame
+  boost: 4.0                # oversampling multiplier for those frames
+  stride: 4                 # cache stride (extract_stride) used to map frame index -> cache index

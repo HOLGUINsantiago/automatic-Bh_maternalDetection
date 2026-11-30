@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "behavior_trainer"
+version = "0.1.0"
+description = "Elastic two-stream trainer for per-frame multi-label behaviour classification"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+behavior_trainer = ["../configs/**/*.yaml"]

@@ -1,0 +1,7 @@
+# ResNet50-3D (pytorchvideo SLOW pathway, I3D-style), Kinetics-400 pretrained. Deeper 3D than
+# R(2+1)D-18 -> capacity push. Heavier: keep batch small (4) on the 8GB GPU.
+name: clip3d_slow_r50
+pretrained: true
+drop_rate: 0.25
+streams:
+  - {type: rgb3d, backbone: slow_r50, weight: 1.0}

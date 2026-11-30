@@ -1,0 +1,91 @@
+augs:
+  LR: 0.5
+  UD: 0.0
+  brightness: 0.25
+  contrast: 0.1
+  crop_size: null
+  degrees: 10
+  grayscale: 0.5
+  hue: 0.1
+  normalization:
+    N: 727785907200
+    mean:
+    - 0.422290243299849
+    - 0.42858282100132444
+    - 0.3623321326017396
+    std:
+    - 0.22063173005936343
+    - 0.22328479271178628
+    - 0.2193683810588535
+  pad: null
+  random_resize: false
+  resize:
+  - 224
+  - 224
+  saturation: 0.1
+cmap: deepethogram
+compute:
+  batch_size: 8
+  dali: false
+  distributed: false
+  fp16: false
+  gpu_id: 0
+  max_batch_size: 128
+  metrics_workers: 0
+  min_batch_size: 8
+  num_workers: 3
+control_arrow_jump: 31
+label_view_width: 31
+log:
+  level: info
+notes: null
+postprocessor:
+  min_bout_length: 10
+  type: min_bout_per_behavior
+prediction_opacity: 0.2
+project:
+  class_names:
+  - background
+  - Onnest
+  - Offnest
+  - ABN
+  - Carryingpups
+  - Selfgrooming
+  - Eat_drink
+  - Kicking
+  - Groomingpups
+  - Build
+  config_file: project_config.yaml
+  data_path: G:\LBN\Maternal_auto_classification_infer\DATA
+  labeler: null
+  model_path: G:\LBN\Maternal_auto_classification_infer\models
+  name: Maternal_auto_classification
+  path: G:\LBN\Maternal_auto_classification_infer
+  pretrained_path: G:\LBN\Maternal_auto_classification_infer\models\pretrained_models
+reload:
+  latest: false
+  overwrite_cfg: false
+run:
+  dir: G:\LBN\Maternal_auto_classification_infer\gui_logs\260426_175923
+  model: null
+  type: gui
+sequence:
+  filter_length: 15
+split:
+  file: null
+  reload: true
+  train_val_test:
+  - 0.75
+  - 0.15
+  - 0.1
+train:
+  loss_weight_exp: 1.5
+  num_epochs: 180
+  oversampling_exp: 0.2
+  scheduler: plateau
+  steps_per_epoch:
+    test: 50
+    train: 300
+    val: 300
+unlabeled_alpha: 0.1
+vertical_arrow_jump: 3

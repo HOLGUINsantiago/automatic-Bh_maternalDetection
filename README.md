@@ -1,103 +1,216 @@
-# [Maternal behaviours automatic classification](https://github.com/HOLGUINsantiago/automatic-Bh_maternalDetection) - With [DeepEthogram](https://github.com/jbohnslav/deepethogram)
+# Clasificación automática de comportamientos maternos (LBN vs CONT)
 
-- Written by Santiago Holguin 
-- [holguinsanty@gmail.com](mailto:holguinsanty@gmail.com)
+- Autor: Santiago Holguin — [holguinsanty@gmail.com](mailto:holguinsanty@gmail.com)
+- Repositorio: <https://github.com/HOLGUINsantiago/automatic-Bh_maternalDetection>
 
-## Clone our repository
-### Clone with git :
-First make sur to have [Git](https://git-scm.com/downloads) installed on your pc. Then execute on console: 
+Clasificación **multi-etiqueta por frame** de 10 comportamientos maternos en vídeos de ratonas,
+comparando la condición **LBN** (*Limited Bedding and Nesting*, estrés) con **CONT** (control),
+y análisis biológico posterior (R) de los etogramas resultantes.
 
-`git clone https://github.com/HOLGUINsantiago/automatic-Bh_maternalDetection `
+> **Pipeline vigente: [`behavior_trainer/`](behavior_trainer/).**
+> Los proyectos DeepEthogram (`Maternal_auto_classification_*`) se mantienen porque contienen los
+> **datos, splits y el flow generator** que usa `behavior_trainer`, pero sus scripts de entrenamiento
+> son la generación anterior.
 
-### Get pretrained models :
+---
 
-On demand to [holguinsanty@gmail.com](mailto:holguinsanty@gmail.com)
+## 1. Estado actual y fiabilidad por clase
 
-1. Copy the pretrained models on your deepEthogram project `Maternal_auto_classification_TS7_deepethogram/models/` (if the folders exist, delete them, they are not usefull)
+Modelo campeón: **R(2+1)D 3D (augmentation `versatile`) + cabeza temporal Transformer**
+(`SEQ_r2plus1d_versatile`). Métrica principal: **mAP** (sin umbral); los umbrales se ajustan en
+validación, nunca en test.
 
-1. Copy the pretrained models on your deepEthogram project `Maternal_auto_classification_train_deepethogram/models/` (if the folders exist, delete them, they are not usefull)
+| Clase | mAP test (in-dist) | mAP held-out (cages nuevos C4) | Uso recomendado |
+|---|---|---|---|
+| Onnest | 0.995 | 0.977 | ✅ Fiable |
+| Offnest | 0.993 | 0.644 | ✅ Fiable en cohortes conocidas · ⚠️ recalibrar en cohortes nuevas |
+| Eat_drink | 0.961 | 0.724 | ✅ Fiable en cohortes conocidas · ⚠️ recalibrar en cohortes nuevas |
+| ABN | 0.895 | 0.790 | ✅ Con calibración (recall OOD a 0.5 solo 0.28) |
+| Selfgrooming | 0.727 | 0.773 | ⚠️ Usable con precaución |
+| Build | 0.707 | 0.614 | ⚠️ Usable con precaución |
+| Groomingpups | 0.376 | 0.075 | ❌ No fiable (mejor variante: three-stream + MS-TCN, 0.567) |
+| Carryingpups | 0.002 | 0.001 | ❌ No usar — anotar manualmente |
+| Kicking | n/a | n/a | ❌ No usar — ~292 frames de entrenamiento, sin soporte en test |
 
-## DeepEthogram installation - For NVIDIA GPU - CUDA 11.8
-Make sure to have [cuda](https://developer.nvidia.com/cuda-11-8-0-download-archive) and [conda](https://www.anaconda.com/docs/getting-started/miniconda/install#windows-powershell) installed on your PC
-1. Create environment : 
-    
-    `conda create --name deg python=3.7`
-    
-2. Connect to env : 
-    
-     `conda activate deg`
-    
-3. Installer pyside2 : 
-    
-    `conda install -c conda-forge pyside2=5.15.6`
-    
-4. Install torch versions (for cuda 11.3 even if you have cuda 11.8) : 
-    
-    `pip install torch==1.10.2+cu113 torchvision==0.11.3+cu113 torchaudio==0.10.2 -f https://download.pytorch.org/whl/cu113/torch_stable.html`
-    
-5. Resolve issues by installing tensorboard : 
-    
-    `pip install tensorboard==2.11.2`
-    
-6. Change version of pytorch-lighting :
-    
-    `pip install pytorch-lightning==1.5.10`
-    
-7. Install it 
-    
-    `pip install deepethogram`
-    
-8. Try it !! (ALWAYS YOU USE DEEPETHOGRAM YOU'LL NEED TO ACTIVATE THE CONDA ENVIRONMENT :  `conda activate deg`)
-    
-    `deepethogram`
+- **mAP medio (sin background):** 0.707 in-dist · 0.711 con ensemble por clase · **0.575 en held-out OOD**.
+- **Lo que limita ahora son los datos, no la arquitectura**: las clases frecuentes están saturadas y las
+  raras necesitan más anotación (ver [`calib_realistic.md`](behavior_trainer/results/calib_realistic.md)).
+- **Generalización a cohortes nuevas**: la distribución de scores se desplaza. Antes de sacar
+  conclusiones biológicas sobre una cohorte nueva:
+  - calibrar los umbrales sin etiquetas (`auto_calibrate`),
+  - o anotar unos **~100–200 frames aleatorios**, que recuperan ~98–99 % del F1 óptimo en las clases no raras.
 
-If you use DeepEthogram within Jupyter Notebook or install any packages beyond DeepEthogram's dependencies, you may experience a loss of functionality in DeepEthogram.
-We recommend creating two separate conda environments: one for Jupyter Notebook and another exclusively for DeepEthogram.
+Informes detallados en [`behavior_trainer/results/`](behavior_trainer/results/):
 
-## DeepEthogram training
-We trained the open source package DeepEtogram using different labeled videos. 
-The DeepEthogram project [Maternal_auto_classification_train_deepethogram](Maternal_auto_classification_train_deepethogram) can be use for training different models. In it, complex training files can used for training with different model configurations.
+| Informe | Contenido |
+|---|---|
+| `eatfix_vs_champion_verdict.md` | Comparación de cabezas temporales |
+| `ensemble_report.md` | Ensemble por clase |
+| `heldout_report_*.md` | Generalización OOD |
+| `autocalib_report_*.md`, `calib_*.md` | Calibración |
 
-Each resulted model can be used on [Maternal_auto_classification_TS7_deepethogram](Maternal_auto_classification_TS7_deepethogram) for new video processing : 
+---
 
-1.  Copy and pase the last trained models for flow generation, feature extraction and sequence on [models dir](Maternal_auto_classification_TS7_deepethogram/models/)
+## 2. Mapa del repositorio
 
-2. Change configurations off infer files by giving the exact path of each new added model
-3.  If the number of videos is elevated, use the python script for infering. On the contrary, you can use directly the DeepEthogram GUI
-   
-## Data processing
-### Trained models validation
-You can process training results with [read metrics script](utils\validation\readMetrics.py).
+| Ruta | Estado | Qué es |
+|---|---|---|
+| [`behavior_trainer/`](behavior_trainer/) | **Vigente** | Framework propio (Lightning 2 + Hydra + timm + Optuna). Entrenamiento, evaluación honesta, cabezas temporales, calibración, web GUI. |
+| `Maternal_auto_classification_train_deepethogram/` | **Datos vigentes** / scripts legado | `DATA/` (vídeos + etiquetas), `SPLITS/split_*.yaml` y el flow generator `models/260401_184909_flow_generator_train` que usa `behavior_trainer`. Sus scripts (`train_fe_two_phase.py`, `complexTraining_FE.py`…) son el pipeline DeepEthogram anterior; `complexTraining_FE.py` es también el que genera los splits estratificados. |
+| `heldout_test/` | Vigente | Cohorte 4 (cages nuevos `C4-*`) para la evaluación OOD. |
+| `Maternal_auto_classification_TS7_deepethogram/` | Legado | Proyecto DeepEthogram de inferencia sobre vídeos nuevos (TS7). Lo usan `utils/validation/`. |
+| `Maternal_auto_classification_infer/` | Legado | Copia de inferencia por lotes (FE + secuencia). |
+| `modeles/` | Archivo | Runs DeepEthogram de 2025 (no versionados). |
+| `analyse_humaine_resultats/` | Resultados | Comparación modelo DeepEthogram vs anotación humana. |
+| `maternal_analysis/`, `juvenile_analysis/`, `VAR_maternal/`, [`results_analysis.Rmd`](results_analysis.Rmd) | Vigente | Análisis biológico en R (VAR, change-points, CONT vs LBN). |
+| `maternal_data/`, `pups_data/` | Datos | Datos de madres y crías (juveniles, adolescentes, adultos). |
+| `classes/`, `utils/`, `scripts/`, `training_data_conversion/` | Utilidades | Conversión de anotaciones, recorte de vídeos, conteos, splits, validación manual. |
+| [`todo.sh`](todo.sh) | Legado | Comandos de referencia del pipeline DeepEthogram en dos fases. |
 
-### Results processing 
-- You can follow the [LaunchDeg pipeline](LaunchDEG.ipynb) part "3." for transforming all the outputs on .csv files. T
-- You can use [analyseResultats pipeline](analyseResultats.ipynb) for merging results on a single df containing temporal data transformation, and all the maternal behaviours
-- You can also create a summary df where the results of a single video are resumed on a single line eliminating "frame dimension"
+### Qué no está en git
+Vídeos, pesos (`*.pt`, `*.ckpt`), cachés de features (`*.npz`), CSV, runs de entrenamiento y
+salidas de Hydra están en `.gitignore`. **Solo existen en el disco local** (~280 GB): haz copia de
+seguridad de ellos por separado.
 
-### Results analysis
-Different analysis for maternal and pup's data are available on [AnalyseR file](results_analysis.Rmd)
+### Rutas absolutas (a revisar si mueves el proyecto)
+El código asume que el proyecto vive en `G:/LBN`. Si cambia de disco o de máquina, actualiza:
 
-## Data availability
-Pretrained models, and annotated videos are available on demand by contacting Dr. Marion Rivalan ([marion.rivalan@cnrs.fr](mailto:marion.rivalan@cnrs.fr)) from [NeuroPSI Sylvie Granon team](https://neuropsi.cnrs.fr/departements/cnn/equipe-sylvie-granon/)
+- `behavior_trainer/configs/data/maternal.yaml`, `maternal_expanded.yaml` y `heldout.yaml`
+  (`data_path`, `split_file`, `flow_checkpoint`).
+- `behavior_trainer/src/behavior_trainer/webapp/app.py` (`DATA_ROOTS`).
+- Los scripts de informe de `behavior_trainer/src/behavior_trainer/` (`heldout_eval.py`,
+  `build_ensemble.py`, `auto_calibrate.py`, `final_compare.py`…), que tienen `ROOT`/`REPORT` fijos.
+- Los `project_config.yaml` de los proyectos DeepEthogram y [`todo.sh`](todo.sh), que todavía apunta a `E:/LBN`.
 
+---
 
-## Typical errors
-- Assert error on Bout Lengths :
-  - Change the asserts block on process function, defining a predeterminated bout_length
-    ```{python}
-    def __init__(self, thresholds: np.ndarray, bout_lengths: list, **kwargs):
-            super().__init__(thresholds, **kwargs)
+## 3. Instalación
 
-            if bout_lengths is None or len(thresholds) != len(bout_lengths):
-                print(f"[WARNING] Ajustando bout_lengths automáticamente: thresholds={len(thresholds)}, bout_lengths={len(bout_lengths) if bout_lengths else 'None'}")
-                bout_lengths = [10] * len(thresholds)
-                self.bout_lengths = bout_lengths
+Se usan **dos entornos conda separados**, que no deben mezclarse.
 
-        def process(self, probabilities: np.ndarray) -> np.ndarray:
-            T, K = probabilities.shape
-            if (not hasattr(self, 'bout_lengths') or self.bout_lengths is None or K != len(self.bout_lengths)):
-                print(f"[WARNING] Ajustando bout_lengths automáticamente")
-                bout_lengths = [10] * K
-                self.bout_lengths = bout_lengths
-    ```
-### Good maternal video processing !!!!!
+### 3.1 `behavior` — pipeline vigente
+```bash
+cd behavior_trainer
+conda env create -f environment.yml     # Python 3.10, torch 2.x, CUDA 12.1
+conda activate behavior
+pip install -e .
+```
+
+### 3.2 `deg` — DeepEthogram (solo para el pipeline legado o la GUI de anotación)
+Requiere CUDA 11.x y conda.
+```bash
+conda create --name deg python=3.7
+conda activate deg
+conda install -c conda-forge pyside2=5.15.6
+pip install torch==1.10.2+cu113 torchvision==0.11.3+cu113 torchaudio==0.10.2 -f https://download.pytorch.org/whl/cu113/torch_stable.html
+pip install tensorboard==2.11.2 pytorch-lightning==1.5.10
+pip install deepethogram
+deepethogram      # lanza la GUI
+```
+No instales Jupyter ni paquetes extra en `deg`: rompe DeepEthogram.
+
+Los modelos preentrenados no están en el repositorio; se envían bajo petición al autor.
+
+---
+
+## 4. Uso del pipeline vigente (`behavior_trainer`)
+
+Todos los comandos se ejecutan desde `behavior_trainer/` con `conda activate behavior`.
+Detalle completo en [`behavior_trainer/README.md`](behavior_trainer/README.md).
+
+### 4.1 Reproducir el campeón
+Estos comandos se reconstruyeron a partir de los overrides de Hydra guardados en `outputs/`.
+
+```bash
+# 1) Backbone 3D (etapa 1)
+python -m behavior_trainer.train model=clip3d_r2plus1d augmentation=versatile run_name=clip3d_versatile \
+    resume=false trainer.batch_size=4 trainer.max_epochs=20 trainer.patience=6 \
+    data.samples_per_epoch=12000 data.eval_stride=25 data.test_stride=4 trainer.precision=16-mixed
+
+# 2) Cachear logits por frame
+python -m behavior_trainer.extract_features model=clip3d_r2plus1d augmentation=versatile \
+    ckpt_path=results/checkpoints/clip3d_versatile/best_versatile.ckpt out_name=r2plus1d_versatile
+
+# 3) Cabeza temporal (etapa 2)
+python -m behavior_trainer.train_temporal --config-name config_temporal \
+    feat_name=r2plus1d_versatile temporal.kind=transformer
+
+# 4) Predicciones finales (backbone + secuencia)
+python -m behavior_trainer.apply_temporal src_feat=r2plus1d_versatile out_feat=SEQ_r2plus1d_versatile \
+    ckpt=results/checkpoints/temporal_r2plus1d_versatile_transformer/last.ckpt
+```
+
+### 4.2 Evaluar, calibrar y comparar
+```bash
+python -m behavior_trainer.heldout_eval feat=SEQ_heldout_champion            # métricas OOD
+python -m behavior_trainer.auto_calibrate feat=SEQ_heldout_champion train_feat=r2plus1d_versatile
+python -m behavior_trainer.build_ensemble                                     # ensemble por clase (selección en val)
+python -m behavior_trainer.compare                                            # leaderboard (results/runs.sqlite)
+```
+
+### 4.3 Revisar visualmente
+```bash
+python -m behavior_trainer.webapp.app      # http://127.0.0.1:8000 — vídeo + etograma predicho vs real
+```
+
+---
+
+## 5. Datos
+
+- 10 clases:
+  - `background`, `Onnest`, `Offnest`, `ABN`, `Carryingpups`, `Selfgrooming`,
+  - `Eat_drink`, `Kicking`, `Groomingpups`, `Build`.
+- Son **multi-etiqueta**: un frame puede tener varias clases a la vez, por eso los porcentajes suman más de 100 %.
+- Split de referencia `split_7`:
+
+| Split | Vídeos | CONT | LBN |
+|---|---|---|---|
+| train | 630 | 264 | 366 |
+| val | 126 | 60 | 66 |
+| test | 84 | 35 | 49 |
+
+- Desbalance en train (frames):
+
+| Clase | Frames | % de los 1,13 M |
+|---|---|---|
+| Onnest | 703 k | 62 % |
+| Offnest | 423 k | 38 % |
+| Eat_drink | 257 k | 23 % |
+| ABN | 258 k | 23 % |
+| Selfgrooming | 77 k | 7 % |
+| Build | 59 k | 5 % |
+| Groomingpups | 32 k | 3 % |
+| Carryingpups | 9,7 k | 0,9 % |
+| Kicking | 292 | 0,03 % |
+
+- Distribuciones completas:
+  - [`CLASS_DISTRIBUTION.md`](CLASS_DISTRIBUTION.md) y [`BEHAVIOUR_DISTRIBUTION.md`](BEHAVIOUR_DISTRIBUTION.md),
+  - generadas por [`scripts/`](scripts/).
+
+---
+
+## 6. Pipeline legado: DeepEthogram en dos fases
+
+Fue la generación anterior al framework propio. Se conserva como referencia y como base de comparación;
+el campeón de `behavior_trainer` la supera.
+
+- **Fase A, warm-up balanceado** (`train_fe_two_phase.py`):
+  - se construye un split temporal con todos los vídeos que contienen clases raras y una fracción
+    de los comunes (`--phase-a-nonrare-ratio`, `--phase-a-min-train-videos`);
+  - se entrena el feature extractor con pérdida y oversampling sesgados hacia las clases raras;
+  - el early stopping es propio (`SafeValEarlyStopping`).
+- **Fase B, fine-tuning**:
+  - se parte del mejor checkpoint de A, seleccionado por `f1_class_mean_nobg`;
+  - se reentrena sobre el split real con una receta más conservadora para recuperar calibración.
+- **`--strict-split`** impide que DeepEthogram reasigne vídeos entre train, val y test.
+- **Secuencia** (`train_sequence_from_fe_run.py`): inferencia del feature extractor y entrenamiento de
+  la red secuencial encima.
+- **Evaluación**:
+  - `evaluate_final_split_test.py` y `evaluate_sequence_final_split_test.py`;
+  - `report_honest_metrics.py` da mAP/AUROC con umbrales ajustados en validación.
+  - Resultado: FE honesto con mAP ≈ 0.69 en test.
+
+Los comandos exactos usados están en [`todo.sh`](todo.sh). Para inferir con DeepEthogram:
+1. Copia los modelos (flow, FE y secuencia) en `models/` del proyecto de inferencia.
+2. Ajusta sus rutas en la configuración.
+3. Usa `infering.py` si hay muchos vídeos; si son pocos, basta con la GUI.

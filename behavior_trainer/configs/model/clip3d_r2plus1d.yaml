@@ -1,0 +1,8 @@
+# 3D-only clip model (modern approach): a single R(2+1)D-18 backbone over the RGB clip.
+# No optic-flow stream -- the 3D net learns motion itself. Kinetics-pretrained (transfers well).
+# Try r3d_18 / mc3_18 / s3d too; slow_r50 (true ResNet50-3D) needs pytorchvideo.
+name: clip3d_r2plus1d
+pretrained: true
+drop_rate: 0.25
+streams:
+  - {type: rgb3d, backbone: r2plus1d_18, weight: 1.0}

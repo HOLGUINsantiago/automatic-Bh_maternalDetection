@@ -1,0 +1,5 @@
+# Parity baseline: two-stream with resnet50 backbone (matches the DEG deg_m feature extractor).
+backbone: resnet50
+pretrained: true
+drop_rate: 0.25
+flow_weight: 1.5

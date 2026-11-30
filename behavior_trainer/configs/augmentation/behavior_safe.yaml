@@ -1,0 +1,11 @@
+# Behaviour-safe augmentation: helps generalisation without destroying the signal.
+# UD flip OFF (nest orientation is informative). Applied coherently across the frame stack.
+LR: 0.5          # horizontal flip probability (safe for these behaviours)
+UD: 0.0          # vertical flip OFF
+degrees: 5       # small random rotation
+brightness: 0.12
+contrast: 0.12
+saturation: 0.0
+hue: 0.0
+blur: 0.2        # random Gaussian blur probability (robustness to focus/motion)
+grayscale: 0.0

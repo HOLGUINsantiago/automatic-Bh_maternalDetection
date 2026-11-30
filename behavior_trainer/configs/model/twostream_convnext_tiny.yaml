@@ -1,0 +1,5 @@
+# ConvNeXt-Tiny two-stream (Propuesta 2, now just a config). in_chans handled by timm.
+backbone: convnext_tiny
+pretrained: true
+drop_rate: 0.25
+flow_weight: 1.5

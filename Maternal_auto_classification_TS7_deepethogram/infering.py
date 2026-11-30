@@ -8,7 +8,7 @@ import torch
 if __name__ == '__main__':
     torch.cuda.empty_cache()
 
-    project_path = r"D:\LBN\Maternal_auto_classification_TS7_deepethogram"
+    project_path = r"Maternal_auto_classification_TS7_deepethogram"
 
     data_path = os.path.join(project_path, "DATA")
     all_records = [d for d in os.listdir(data_path) if os.path.isdir(os.path.join(data_path, d))]
@@ -22,8 +22,8 @@ if __name__ == '__main__':
     print("Registros a inferir (sin output.h5):", len(dirs_to_infer))
 
     data_path = os.path.join(project_path, "DATA")
-    feature_weights = r"D:\LBN\Maternal_auto_classification_train_LBN_deepethogram\models\250709_172252_feature_extractor_train\lightning_checkpoints\epoch=5-step=5999.ckpt"
-    flow_weights = r"D:\LBN\Maternal_auto_classification_TS7_deepethogram\models\250602_134424_flow_generator_train\lightning_checkpoints\epoch=0-step=999.ckpt"
+    feature_weights = r"Maternal_auto_classification_train_LBN_deepethogram\models\250709_172252_feature_extractor_train\lightning_checkpoints\epoch=5-step=5999.ckpt"
+    flow_weights = r"Maternal_auto_classification_TS7_deepethogram\models\250602_134424_flow_generator_train\lightning_checkpoints\epoch=0-step=999.ckpt"
 
     cfg = make_config(
         project_path=project_path,
@@ -59,7 +59,7 @@ if __name__ == '__main__':
         preset="deg_f"
     )
 
-    cfg.sequence.weights = r"D:\LBN\Maternal_auto_classification_TS7_deepethogram\models\250616_145332_sequence_train\lightning_checkpoints\epoch=24-step=16349.ckpt"
+    cfg.sequence.weights = r"Maternal_auto_classification_TS7_deepethogram\models\250616_145332_sequence_train\lightning_checkpoints\epoch=24-step=16349.ckpt"
 
     cfg.inference.directory_list = dirs_to_infer
     cfg.inference.overwrite = True
