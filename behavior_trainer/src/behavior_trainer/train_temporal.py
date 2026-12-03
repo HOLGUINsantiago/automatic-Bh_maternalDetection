@@ -30,8 +30,12 @@ def _pkg_root():
 
 class TemporalLitModule(L.LightningModule):
     def __init__(self, kind, in_dim, class_names, pos_weight, head_kwargs,
-                 loss_gamma, smooth_weight, lr, weight_decay, min_lr, plateau_patience, plateau_factor):
+                 loss_gamma, smooth_weight, lr, weight_decay, min_lr, plateau_patience, plateau_factor,
+                 modality_split=None, modality_drop=0.0):
         super().__init__()
+        # Modality dropout for fused inputs [A | B]: per training sequence, with prob modality_drop one
+        # of the two blocks (split at column modality_split) is zeroed, so the head cannot rely on one only.
+        self.modality_split, self.modality_drop = modality_split, float(modality_drop or 0.0)
         self.class_names = list(class_names); self.K = len(class_names)
         self.model = build_temporal_head(kind, in_dim=in_dim, num_classes=self.K, **head_kwargs)
         pw = torch.tensor(pos_weight, dtype=torch.float32) if pos_weight is not None else None
@@ -43,6 +47,13 @@ class TemporalLitModule(L.LightningModule):
 
     def training_step(self, batch, _):
         x, y = batch
+        if self.modality_split and self.modality_drop > 0:
+            B = x.shape[0]
+            r = torch.rand(B, device=x.device)
+            drop_a = (r < self.modality_drop / 2).view(B, 1, 1)
+            drop_b = ((r >= self.modality_drop / 2) & (r < self.modality_drop)).view(B, 1, 1)
+            s = self.modality_split
+            x = torch.cat([x[..., :s].masked_fill(drop_a, 0.0), x[..., s:].masked_fill(drop_b, 0.0)], -1)
         loss = self.criterion(self.model(x), y)
         self.log("train_loss", loss, prog_bar=True, on_epoch=True)
         return loss
@@ -112,7 +123,8 @@ def main(cfg: DictConfig):
         kind=cfg.temporal.kind, in_dim=in_dim, class_names=class_names, pos_weight=pos_weight,
         head_kwargs=OmegaConf.to_container(cfg.temporal.get("kwargs", {}), resolve=True),
         loss_gamma=cfg.loss_gamma, smooth_weight=cfg.smooth_weight, lr=cfg.lr, weight_decay=cfg.weight_decay,
-        min_lr=cfg.min_lr, plateau_patience=cfg.plateau_patience, plateau_factor=cfg.plateau_factor)
+        min_lr=cfg.min_lr, plateau_patience=cfg.plateau_patience, plateau_factor=cfg.plateau_factor,
+        modality_split=cfg.get("modality_split", None), modality_drop=cfg.get("modality_drop", 0.0))
 
     run_dir = os.getcwd()
     ckpt_dir = os.path.join(_pkg_root(), "results", "checkpoints", f"temporal_{cfg.feat_name}_{cfg.temporal.kind}")

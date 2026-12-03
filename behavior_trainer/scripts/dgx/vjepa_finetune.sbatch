@@ -2,6 +2,7 @@
 # Fine-tune V-JEPA 2 ViT-L -> export features -> temporal head -> comparison + LBN/CONT bias.
 #   cd ~/santiago/LBN/behavior_trainer && sbatch scripts/dgx/vjepa_finetune.sbatch
 #   RUN=vjepa2l_ft_u24 EXTRA="--unfreeze 24" sbatch scripts/dgx/vjepa_finetune.sbatch   # variants
+#   RUN=vjepa2l_ft_e4 SKIP_TRAIN=1 sbatch ...   # export etc. from an existing results/checkpoints/<RUN>/best.pt
 # Needs the frame caches of scripts/dgx/frame_cache.sbatch.
 #SBATCH --job-name=lbn_vjepa_ft
 #SBATCH --partition=gpu
@@ -20,8 +21,10 @@ RUN=${RUN:-vjepa2l_ft}
 EXTRA=${EXTRA:-}
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 
-echo "== finetune $RUN $EXTRA"
-$PY -m behavior_trainer.finetune_vjepa train --cache "$FR/maternal_256" --run "$RUN" --workers 28 $EXTRA
+if [ -z "${SKIP_TRAIN:-}" ]; then
+    echo "== finetune $RUN $EXTRA"
+    $PY -m behavior_trainer.finetune_vjepa train --cache "$FR/maternal_256" --run "$RUN" --workers 28 $EXTRA
+fi
 
 echo "== export"
 $PY -m behavior_trainer.finetune_vjepa export --cache "$FR/maternal_256" --heldout-cache "$FR/heldout_256" \
