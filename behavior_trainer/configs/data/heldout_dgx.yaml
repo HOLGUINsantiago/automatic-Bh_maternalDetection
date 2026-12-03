@@ -1,0 +1,24 @@
+# DGX copy of heldout.yaml (data under ~/santiago/LBN/data).
+# HELD-OUT OOD test: new cages (C4-*, Dec-2025), never seen in training. True generalization test.
+# 31 clips (~60s) + 2 full 1-hour sessions. Labels are DeepEthogram-format <key>_labels.csv (some
+# carry a 'stereotypy' col instead of Kicking -> mapped by NAME, so Kicking=0 and stereotypy ignored).
+data_path: /home/visioninstitute/santiago/LBN/data/heldout_test/DATA
+split_file: /home/visioninstitute/santiago/LBN/data/heldout_test/SPLITS/heldout_split.yaml
+class_names: [background, Onnest, Offnest, ABN, Carryingpups, Selfgrooming, Eat_drink, Kicking, Groomingpups, Build]
+
+num_flows: 10
+resize: 224
+flow_generator: MotionNet
+flow_checkpoint: null   # not used by the foundation-model extractors
+flow_div: 10.0
+
+train_stride: 3
+eval_stride: 20
+test_stride: 4
+extract_stride: 4      # feature caching stride
+samples_per_epoch: 20000
+
+# reuse training normalization (same rig); test-time BN/normalization adaptation is a later lever
+normalization:
+  mean: [0.4214, 0.4270, 0.3659]
+  std: [0.2244, 0.2268, 0.2234]
