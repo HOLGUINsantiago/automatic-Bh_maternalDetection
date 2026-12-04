@@ -14,6 +14,13 @@ keeping pooled frame F1 within --max-f1-drop of the raw prediction. Test/held-ou
     python -m behavior_trainer.postprocess fit SEQ_vjepa2l_ft_e4 --thresholds-file results/vjepa_ft_thresholds.json \
         --out results/postprocess_vjepa2l_ft_e4.json
 Then: condition_bias --postprocess <json>, predict --postprocess <json>.
+
+Exclusive groups (--exclusive Selfgrooming,Groomingpups): classes that never co-occur in the labels and that
+the model confuses with each other (same movement; the difference is whether the mouth is on the mother or
+on the pups). Per-class decoding then splits one real grooming bout into alternating self/pup pieces and,
+because pup grooming is almost only annotated in LBN cages, turns LBN self-grooming into pup grooming
+(LBN/CONT bias). The group decoder detects bouts of "any member" on max(P_members) (cleaned as above with
+its own threshold) and gives each whole bout the single member with the highest mean probability.
 """
 
 import argparse
@@ -62,13 +69,33 @@ def apply(P: np.ndarray, thr: np.ndarray, params: Dict[int, dict]) -> np.ndarray
     """P (T, K) probabilities -> (T, K) binary, post-processed where params has the class index."""
     out = (P >= thr.reshape(1, -1)).astype(np.int8)
     for k, q in params.items():
-        out[:, k] = clean(P[:, k], float(thr[k]), q["smooth"], q["min_gap"], q["min_len"])
+        if k != "groups":
+            out[:, k] = clean(P[:, k], float(thr[k]), q["smooth"], q["min_gap"], q["min_len"])
+    for idx, q in params.get("groups", []):
+        apply_group(P, out, idx, q)
     return out
 
 
-def load_params(path: str, class_names) -> Dict[int, dict]:
+def apply_group(P: np.ndarray, out: np.ndarray, idx, q: dict) -> np.ndarray:
+    """Exclusive group decoding in place on `out`: bouts of max(P[:, idx]) -> one member per bout."""
+    idx = list(idx)
+    anyb = clean(P[:, idx].max(1), float(q["thr"]), q["smooth"], q["min_gap"], q["min_len"])
+    out[:, idx] = 0
+    s, e = _runs(anyb)
+    for a, z in zip(s, e):
+        out[a:z, idx[int(np.argmax(P[a:z][:, idx].mean(0)))]] = 1
+    return out
+
+
+def load_params(path: str, class_names) -> Dict:
+    """{class_idx: {smooth, min_gap, min_len}, ..., "groups": [(member idxs, {thr, smooth, min_gap, min_len})]}"""
     info = json.load(open(path, encoding="utf-8"))
-    return {class_names.index(c): q for c, q in info["classes"].items() if c in class_names}
+    out = {class_names.index(c): q for c, q in info["classes"].items() if c in class_names}
+    groups = [([class_names.index(c) for c in g["classes"]], g) for g in info.get("exclusive_groups", [])
+              if all(c in class_names for c in g["classes"])]
+    if groups:
+        out["groups"] = groups
+    return out
 
 
 def _measures(b: np.ndarray, step_s: float):
@@ -126,7 +153,7 @@ def fit(a):
 
         j0, f0 = score(1, 0, 0)
         best = (j0, f0, 1, 0, 0)
-        for sm, g, ml in itertools.product(SMOOTH, MIN_GAP, MIN_LEN):
+        for sm, g, ml in itertools.product(SMOOTH, [x for x in MIN_GAP if x <= a.max_gap], MIN_LEN):
             j, f1 = score(sm, g, ml)
             if f1 >= f0 - a.max_f1_drop and j < best[0]:
                 best = (j, f1, sm, g, ml)
@@ -135,8 +162,40 @@ def fit(a):
                   "val_error_post": round(j, 4), "val_f1_raw": round(f0, 4), "val_f1_post": round(f1, 4)}
         print(f"   {c:14s} smooth={sm:2d} gap={g:2d} min_len={ml:2d}  val error {j0:.3f} -> {j:.3f}  "
               f"F1 {f0:.3f} -> {f1:.3f}")
+    groups = []
+    for spec in a.exclusive:
+        names = [c.strip() for c in spec.split(",")]
+        idx = [class_names.index(c) for c in names]
+        co = sum(int((Y[:, idx].sum(1) > 1).sum()) for _, Y in V)
+        T = [np.array([_measures(Y[:, k], step_s) for _, Y in V]) for k in idx]
+        Yg = [np.concatenate([Y[:, k] for _, Y in V]) for k in idx]
+        per_class = {class_names.index(c): q for c, q in out.items()}
+
+        def gscore(B):                             # B: list of (T, K) decoded val videos
+            j, f = 0.0, []
+            for m, k in enumerate(idx):
+                j += _objective(T[m], np.array([_measures(b[:, k], step_s) for b in B]))
+                bb = np.concatenate([b[:, k] for b in B])
+                tp = int((bb & Yg[m]).sum()); fp = int((bb & (1 - Yg[m])).sum()); fn = int(((1 - bb) & Yg[m]).sum())
+                f.append(2 * tp / max(2 * tp + fp + fn, 1))
+            return j, float(np.mean(f))
+
+        base = [apply(P, thr, per_class) for P, _ in V]
+        j0, f0 = gscore(base)
+        best = (j0, f0, None)
+        for t, sm, g, ml in itertools.product([0.3, 0.4, 0.5, 0.6, 0.7], SMOOTH, [x for x in MIN_GAP if x <= a.max_gap], MIN_LEN):
+            q = {"thr": t, "smooth": sm, "min_gap": g, "min_len": ml}
+            j, f1 = gscore([apply_group(P, b.copy(), idx, q) for (P, _), b in zip(V, base)])
+            if f1 >= f0 - a.max_f1_drop and j < best[0]:
+                best = (j, f1, q)
+        j, f1, q = best
+        print(f"   group {names} (val co-occurrence {co} rows): error {j0:.3f} -> {j:.3f}  mean F1 {f0:.3f} -> {f1:.3f}"
+              f"  {q if q else '(not better: off)'}")
+        if q:
+            groups.append({"classes": names, **q, "val_error_raw": round(j0, 4), "val_error_post": round(j, 4),
+                           "val_f1_raw": round(f0, 4), "val_f1_post": round(f1, 4)})
     info = {"source_feat": a.feat, "thresholds_file": a.thresholds_file, "stride": a.stride, "fps": a.fps,
-            "units": "rows of the cache grid (1 row = stride frames)", "classes": out}
+            "units": "rows of the cache grid (1 row = stride frames)", "classes": out, "exclusive_groups": groups}
     with open(os.path.join(PKG_ROOT, a.out), "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
     print(f"[post] -> {a.out}")
@@ -152,6 +211,10 @@ def main():
     ap.add_argument("--fps", type=float, default=30.0)
     ap.add_argument("--min-bouts", type=int, default=20, help="min true val bouts to fit a class")
     ap.add_argument("--max-f1-drop", type=float, default=0.02)
+    ap.add_argument("--max-gap", type=int, default=8,
+                    help="largest gap (rows) the fit may fill; larger gaps over-merge on new cohorts (C4 held-out)")
+    ap.add_argument("--exclusive", nargs="*", default=["Selfgrooming,Groomingpups"],
+                    help="comma-separated groups of mutually exclusive, confusable classes (decoded per bout)")
     a = ap.parse_args()
     fit(a)
 

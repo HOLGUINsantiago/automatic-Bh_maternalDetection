@@ -71,7 +71,7 @@ VJEPA = {
     "temporal_ckpt": "results/checkpoints/temporal_vjepa2l_ft_e4_transformer/best.ckpt",
     "temporal_kind": "transformer",
     "thresholds_file": "results/vjepa_ft_thresholds.json",
-    "postprocess": "results/postprocess_vjepa2l_ft_e4.json",
+    "postprocess": "results/postprocess_vjepa2l_ft_e4_v2.json",
     "stride": 4,        # row grid of the temporal head -- do not change
     "clip_stride": 8,   # one V-JEPA clip every 8 frames (as in training export) -- do not change
 }
@@ -94,7 +94,7 @@ RELIABILITY_VJEPA = {
     "Eat_drink": "reliable in known cages; check on new cohorts",
     "Selfgrooming": "% time ok; mean bout duration underestimated in LBN",
     "Build": "% time and bout counts ok",
-    "Groomingpups": "slightly overestimated in LBN; unreliable on new cages",
+    "Groomingpups": "no LBN bias in known cages (self/pup grooming decoded per bout); under-detected on new cages",
     "Carryingpups": "do not use", "Kicking": "do not use",
 }
 
@@ -549,7 +549,8 @@ def main():
     if a.postprocess:
         from .postprocess import load_params
         post = load_params(_abs(a.postprocess), class_names)
-        print(f"[predict] bout post-processing: {a.postprocess} ({len(post)} classes)")
+        print(f"[predict] bout post-processing: {a.postprocess} ({len([k for k in post if k != 'groups'])} classes, "
+              f"{len(post.get('groups', []))} exclusive group(s))")
     reliability = RELIABILITY_VJEPA if a.engine == "vjepa" else RELIABILITY
     rows = []
     for s, d in data.items():

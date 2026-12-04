@@ -1,0 +1,79 @@
+{
+  "source_feat": "SEQ_vjepa2l_ft_e4",
+  "thresholds_file": "results/vjepa_ft_thresholds.json",
+  "stride": 4,
+  "fps": 30.0,
+  "units": "rows of the cache grid (1 row = stride frames)",
+  "classes": {
+    "Onnest": {
+      "smooth": 15,
+      "min_gap": 4,
+      "min_len": 2,
+      "val_error_raw": 0.8895,
+      "val_error_post": 0.2533,
+      "val_f1_raw": 0.9773,
+      "val_f1_post": 0.9785
+    },
+    "Offnest": {
+      "smooth": 1,
+      "min_gap": 0,
+      "min_len": 15,
+      "val_error_raw": 1.2159,
+      "val_error_post": 0.3827,
+      "val_f1_raw": 0.9705,
+      "val_f1_post": 0.9689
+    },
+    "ABN": {
+      "smooth": 31,
+      "min_gap": 0,
+      "min_len": 30,
+      "val_error_raw": 5.2417,
+      "val_error_post": 0.7348,
+      "val_f1_raw": 0.904,
+      "val_f1_post": 0.9145
+    },
+    "Selfgrooming": {
+      "smooth": 1,
+      "min_gap": 2,
+      "min_len": 30,
+      "val_error_raw": 5.2104,
+      "val_error_post": 2.1225,
+      "val_f1_raw": 0.5192,
+      "val_f1_post": 0.5232
+    },
+    "Eat_drink": {
+      "smooth": 5,
+      "min_gap": 4,
+      "min_len": 15,
+      "val_error_raw": 1.982,
+      "val_error_post": 0.4981,
+      "val_f1_raw": 0.9541,
+      "val_f1_post": 0.9584
+    },
+    "Build": {
+      "smooth": 1,
+      "min_gap": 0,
+      "min_len": 15,
+      "val_error_raw": 4.7371,
+      "val_error_post": 1.5347,
+      "val_f1_raw": 0.6547,
+      "val_f1_post": 0.7384
+    }
+  },
+  "exclusive_groups": [
+    {
+      "classes": [
+        "Selfgrooming",
+        "Groomingpups"
+      ],
+      "thr": 0.6,
+      "smooth": 5,
+      "min_gap": 2,
+      "min_len": 15,
+      "val_error_raw": 9.7974,
+      "val_error_post": 4.2089,
+      "val_f1_raw": 0.4188,
+      "val_f1_post": 0.4146
+    }
+  ]
+}
