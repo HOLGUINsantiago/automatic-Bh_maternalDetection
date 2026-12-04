@@ -21,16 +21,10 @@ import torch
 from .models.temporal_head import build_temporal_head
 
 
-# Head kwargs used when the temporal heads were trained (configs/config_temporal*.yaml defaults).
-HEAD_KWARGS = {
-    "transformer": dict(d_model=256, nhead=8, num_layers=4, dropout=0.2),
-    "mstcn": dict(num_stages=4, num_layers=10, channels=64, dropout=0.5),
-}
-
-
 def load_temporal_head(ckpt_path: str, kind: str, in_dim: int, num_classes: int, device) -> torch.nn.Module:
-    """Build a temporal head with its training kwargs and load the Lightning checkpoint (strict)."""
-    head = build_temporal_head(kind, in_dim=in_dim, num_classes=num_classes, **HEAD_KWARGS[kind])
+    """Build a temporal head with its default kwargs (temporal_head.HEAD_KWARGS, as trained) and load
+    the Lightning checkpoint (strict)."""
+    head = build_temporal_head(kind, in_dim=in_dim, num_classes=num_classes)
     state = torch.load(ckpt_path, map_location="cpu")["state_dict"]
     state = {k[len("model."):]: v for k, v in state.items() if k.startswith("model.")}
     head.load_state_dict(state)

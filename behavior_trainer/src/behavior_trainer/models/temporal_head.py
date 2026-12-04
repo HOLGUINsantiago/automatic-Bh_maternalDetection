@@ -22,6 +22,7 @@ from typing import List
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.utils.checkpoint
 
 
 # ----------------------------- MS-TCN -----------------------------
@@ -109,13 +110,106 @@ class TemporalTransformer(nn.Module):
         return [self.head(h).transpose(1, 2)]   # list with one (B, K, T), for a common interface
 
 
+# --------------------------- BiGRU --------------------------------
+class TemporalBiGRU(nn.Module):
+    """Bidirectional GRU: linear in T, no positional limit (1-hour sessions in one pass)."""
+
+    def __init__(self, in_dim: int, num_classes: int, hidden: int = 192, num_layers: int = 2, dropout: float = 0.3):
+        super().__init__()
+        self.proj = nn.Sequential(nn.Linear(in_dim, hidden), nn.LayerNorm(hidden), nn.GELU(), nn.Dropout(dropout))
+        self.rnn = nn.GRU(hidden, hidden, num_layers, batch_first=True, bidirectional=True, dropout=dropout)
+        self.head = nn.Linear(2 * hidden, num_classes)
+
+    def forward(self, x):                # x: (B, T, D)
+        h, _ = self.rnn(self.proj(x))
+        return [self.head(h).transpose(1, 2)]
+
+
+# --------------------------- Mamba --------------------------------
+def _selective_scan(u, dt, A, Bm, Cm):
+    """Mamba selective scan h_t = exp(dt_t A) h_{t-1} + dt_t B_t u_t, y_t = C_t . h_t, in parallel over T.
+
+    Pure PyTorch (no mamba_ssm kernel; that package has no build for this torch/CUDA): log-space
+    cumulative scan with logcumsumexp on the positive and negative parts of the input, in float64.
+    u, dt: (B, T, D); A: (D, N) negative; Bm, Cm: (B, T, N) -> (B, T, D)."""
+    la = (dt.unsqueeze(-1) * A).clamp(min=-20.0).double()          # log decay per step (B,T,D,N)
+    cum = la.cumsum(1)
+    b = ((dt * u).unsqueeze(-1) * Bm.unsqueeze(2)).double()
+    tiny = 1e-300
+    hp = torch.exp(cum + torch.logcumsumexp(torch.log(F.relu(b) + tiny) - cum, 1))
+    hn = torch.exp(cum + torch.logcumsumexp(torch.log(F.relu(-b) + tiny) - cum, 1))
+    return ((hp - hn) * Cm.unsqueeze(2).double()).sum(-1).to(u.dtype)
+
+
+class _MambaMixer(nn.Module):
+    """One-direction Mamba (S6) mixer: in_proj -> causal depthwise conv -> selective SSM -> gate -> out_proj."""
+
+    def __init__(self, d: int, d_state: int = 16, expand: int = 2, d_conv: int = 4):
+        super().__init__()
+        di, self.N, self.r = expand * d, d_state, max(1, math.ceil(d / 16))
+        self.in_proj = nn.Linear(d, 2 * di)
+        self.conv = nn.Conv1d(di, di, d_conv, groups=di, padding=d_conv - 1)
+        self.x_proj = nn.Linear(di, self.r + 2 * d_state, bias=False)
+        self.dt_proj = nn.Linear(self.r, di)
+        dt = torch.exp(torch.rand(di) * (math.log(0.1) - math.log(1e-3)) + math.log(1e-3))
+        with torch.no_grad():
+            self.dt_proj.bias.copy_(dt + torch.log(-torch.expm1(-dt)))      # softplus^-1(dt)
+        self.A_log = nn.Parameter(torch.log(torch.arange(1, d_state + 1).float().repeat(di, 1)))
+        self.D = nn.Parameter(torch.ones(di))
+        self.out_proj = nn.Linear(di, d)
+
+    def forward(self, x):                # (B, T, d)
+        T = x.shape[1]
+        u, z = self.in_proj(x).chunk(2, -1)
+        u = F.silu(self.conv(u.transpose(1, 2))[..., :T].transpose(1, 2))
+        dt, Bm, Cm = self.x_proj(u).split([self.r, self.N, self.N], -1)
+        dt = F.softplus(self.dt_proj(dt))
+        args = (u.float(), dt.float(), -torch.exp(self.A_log.float()), Bm.float(), Cm.float())
+        if torch.is_grad_enabled():      # the (B,T,D,N) float64 intermediates are big: recompute in backward
+            y = torch.utils.checkpoint.checkpoint(_selective_scan, *args, use_reentrant=False)
+        else:
+            y = _selective_scan(*args)
+        return self.out_proj((y + u * self.D) * F.silu(z))
+
+
+class TemporalMamba(nn.Module):
+    """Bidirectional Mamba (Vim/BiMamba style): each layer = forward + time-reversed mixer, pre-norm residual."""
+
+    def __init__(self, in_dim: int, num_classes: int, d_model: int = 128, num_layers: int = 4,
+                 d_state: int = 16, dropout: float = 0.2):
+        super().__init__()
+        self.proj = nn.Linear(in_dim, d_model)
+        self.norms = nn.ModuleList([nn.LayerNorm(d_model) for _ in range(num_layers)])
+        self.fwd = nn.ModuleList([_MambaMixer(d_model, d_state) for _ in range(num_layers)])
+        self.bwd = nn.ModuleList([_MambaMixer(d_model, d_state) for _ in range(num_layers)])
+        self.drop = nn.Dropout(dropout)
+        self.norm_out = nn.LayerNorm(d_model)
+        self.head = nn.Linear(d_model, num_classes)
+
+    def forward(self, x):                # x: (B, T, D)
+        h = self.proj(x)
+        for n, f, b in zip(self.norms, self.fwd, self.bwd):
+            y = n(h)
+            h = h + self.drop(f(y) + b(y.flip(1)).flip(1))
+        return [self.head(self.norm_out(h)).transpose(1, 2)]
+
+
+# Default kwargs per head (used when the config gives none, and by apply_temporal to rebuild checkpoints).
+HEAD_KWARGS = {
+    "transformer": dict(d_model=256, nhead=8, num_layers=4, dropout=0.2),
+    "mstcn": dict(num_stages=4, num_layers=10, channels=64, dropout=0.5),
+    "bigru": dict(hidden=192, num_layers=2, dropout=0.3),
+    "mamba": dict(d_model=128, num_layers=4, d_state=16, dropout=0.2),
+}
+_ALIASES = {"ms-tcn": "mstcn", "tcn": "mstcn", "asformer": "transformer", "gru": "bigru", "bimamba": "mamba"}
+_HEADS = {"mstcn": MSTCN, "transformer": TemporalTransformer, "bigru": TemporalBiGRU, "mamba": TemporalMamba}
+
+
 def build_temporal_head(kind: str, in_dim: int, num_classes: int, **kwargs) -> nn.Module:
-    kind = kind.lower()
-    if kind in ("mstcn", "ms-tcn", "tcn"):
-        return MSTCN(in_dim, num_classes, **kwargs)
-    if kind in ("transformer", "asformer"):
-        return TemporalTransformer(in_dim, num_classes, **kwargs)
-    raise ValueError(f"unknown temporal head '{kind}' (use mstcn|transformer)")
+    kind = _ALIASES.get(kind.lower(), kind.lower())
+    if kind not in _HEADS:
+        raise ValueError(f"unknown temporal head '{kind}' (use {'|'.join(_HEADS)})")
+    return _HEADS[kind](in_dim, num_classes, **{**HEAD_KWARGS[kind], **kwargs})
 
 
 # ----------------------------- Loss -------------------------------
