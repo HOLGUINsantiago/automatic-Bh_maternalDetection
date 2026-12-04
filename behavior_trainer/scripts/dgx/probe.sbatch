@@ -5,7 +5,7 @@
 # Ranking = clip mAP on val (selection) and on test / C4 held-out (results/checkpoints/<RUN>/eval.json).
 # The winners go to phase B (scripts/dgx/vjepa_finetune.sbatch with MODEL/RES and EXTRA="--unfreeze N").
 #SBATCH --job-name=lbn_probe
-#SBATCH --partition=gpu
+#SBATCH --partition=gpu,besteffort   # whichever starts first (besteffort: no 2-GPU cap, but preemptible -> requeue)
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=32
 #SBATCH --mem=128G
