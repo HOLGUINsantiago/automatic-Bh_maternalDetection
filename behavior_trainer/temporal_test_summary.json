@@ -1,7 +1,7 @@
 {
-  "mAP_class_mean_nobg": 0.5462167118925066,
-  "auroc_class_mean_nobg": 0.888041921365934,
-  "f1_fixed0.5_class_mean_nobg": 0.4178338184727979,
-  "f1_valthresh_class_mean_nobg": 0.4595661025562651,
-  "recall_valthresh_class_mean_nobg": 0.5662574283803838
+  "mAP_class_mean_nobg": 0.7345534223289215,
+  "auroc_class_mean_nobg": 0.9675923714019654,
+  "f1_fixed0.5_class_mean_nobg": 0.5493417995696767,
+  "f1_valthresh_class_mean_nobg": 0.6034553407023627,
+  "recall_valthresh_class_mean_nobg": 0.6899819201405327
 }
