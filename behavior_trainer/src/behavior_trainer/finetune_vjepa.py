@@ -141,6 +141,14 @@ def load_encoder(name: str):
             vit.with_cp = True
         fwd = lambda x: vit(_resize(x, vit.img_size).permute(0, 2, 1, 3, 4))   # noqa: E731
         return vit, vit.blocks, vit.norm, vit.embed_dim, fwd, ckpt
+    if name.startswith("iv2:"):                        # iv2:<.pth file in VJEPA_WEIGHTS>, e.g. iv2:1B_ft_k710_ft_k400_f16
+        from .models.internvideo2 import load_internvideo2
+        vit = load_internvideo2(os.path.join(VJEPA_WEIGHTS, f"{name[4:]}.pth"))
+
+        def ckpt():
+            vit.with_cp = True
+        fwd = lambda x: vit(_resize(x, vit.img_size).permute(0, 2, 1, 3, 4))   # noqa: E731
+        return vit, vit.blocks, vit.norm, vit.embed_dim, fwd, ckpt
     from transformers import VJEPA2Model
     m = VJEPA2Model.from_pretrained(name, attn_implementation="sdpa")
     enc = m.encoder                                    # predictor is not needed
