@@ -89,32 +89,68 @@ class AttentivePool(nn.Module):
         return self.fc(emb), emb
 
 
+# V-JEPA 2.1 (official code: github.com/facebookresearch/vjepa2, weights: dl.fbaipublicfiles.com/vjepa2).
+# --model v21:<hub name>; the repo clone and the downloaded .pt live outside the package (env vars below).
+V21 = {
+    "vjepa2_1_vit_large_384": ("vjepa2_1_vitl_dist_vitG_384", "ema_encoder",
+                               dict(predictor_depth=12, predictor_num_mask_tokens=8, n_output_distillation=1,
+                                    return_all_tokens=True, teacher_embed_dim=1664)),
+    "vjepa2_1_vit_giant_384": ("vjepa2_1_vitg_384", "target_encoder",
+                               dict(predictor_num_mask_tokens=8, n_output_distillation=4, return_all_tokens=True)),
+}
+VJEPA_REPO = os.environ.get("VJEPA_REPO", os.path.expanduser("~/santiago/LBN/vjepa2_repo"))
+VJEPA_WEIGHTS = os.environ.get("VJEPA_WEIGHTS", os.path.expanduser("~/santiago/LBN/weights"))
+
+
+def load_encoder(name: str):
+    """-> (encoder, blocks ModuleList, final norm, hidden size, forward(x B,T,C,H,W) -> tokens, set_ckpt())."""
+    if name.startswith("v21:"):
+        import sys
+        if VJEPA_REPO not in sys.path:
+            sys.path.insert(0, VJEPA_REPO)
+        from src.hub.backbones import _clean_backbone_key, _make_vjepa2_1_model
+        hub, (fname, key, kw) = name[4:], V21[name[4:]]
+        enc, _ = _make_vjepa2_1_model(model_name=hub, pretrained=False, **kw)
+        sd = torch.load(os.path.join(VJEPA_WEIGHTS, f"{fname}.pt"), map_location="cpu", weights_only=True)
+        enc.load_state_dict(_clean_backbone_key(sd[key]), strict=True)
+        del sd
+
+        def ckpt():
+            enc.use_activation_checkpointing = True
+        return enc, enc.blocks, enc.norms_block[-1], enc.embed_dim, lambda x: enc(x.permute(0, 2, 1, 3, 4)), ckpt
+    from transformers import VJEPA2Model
+    m = VJEPA2Model.from_pretrained(name, attn_implementation="sdpa")
+    enc = m.encoder                                    # predictor is not needed
+
+    def ckpt():
+        m.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    return enc, enc.layer, enc.layernorm, m.config.hidden_size, lambda x: enc(x).last_hidden_state, ckpt
+
+
 class VJEPAClassifier(nn.Module):
     def __init__(self, name: str, k: int, unfreeze: int, grad_ckpt: bool = True):
         super().__init__()
-        from transformers import VJEPA2Model
-        m = VJEPA2Model.from_pretrained(name, attn_implementation="sdpa")
-        self.encoder = m.encoder                       # predictor is not needed
+        self.encoder, self.blocks, self.final_norm, d, self._fwd, ckpt = load_encoder(name)
         for p in self.encoder.parameters():
             p.requires_grad = False
-        self.blocks = self.encoder.layer
         self.first_trainable = len(self.blocks) - unfreeze
-        for blk in self.blocks[self.first_trainable:]:
-            for p in blk.parameters():
+        if unfreeze > 0:
+            for blk in self.blocks[self.first_trainable:]:
+                for p in blk.parameters():
+                    p.requires_grad = True
+            for p in self.final_norm.parameters():
                 p.requires_grad = True
-        for p in self.encoder.layernorm.parameters():
-            p.requires_grad = True
-        if grad_ckpt and unfreeze > 0:
-            m.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        self.head = AttentivePool(m.config.hidden_size, k)
+            if grad_ckpt:
+                ckpt()
+        self.head = AttentivePool(d, k)
 
     def forward(self, x):                              # x: (B, T, C, H, W) normalised
-        tok = self.encoder(x).last_hidden_state
-        return self.head(tok)
+        return self.head(self._fwd(x))
 
     def param_groups(self, lr, head_lr, llrd, wd):
-        groups = [{"params": list(self.head.parameters()), "lr": head_lr, "weight_decay": wd},
-                  {"params": list(self.encoder.layernorm.parameters()), "lr": lr, "weight_decay": 0.0}]
+        groups = [{"params": list(self.head.parameters()), "lr": head_lr, "weight_decay": wd}]
+        if self.first_trainable < len(self.blocks):
+            groups.append({"params": list(self.final_norm.parameters()), "lr": lr, "weight_decay": 0.0})
         L = len(self.blocks)
         for i in range(self.first_trainable, L):
             scale = llrd ** (L - 1 - i)
@@ -153,6 +189,10 @@ def predict(model, loader, device):
             logits, _ = model(prep(x, device, False))
         P.append(torch.sigmoid(logits.float()).cpu().numpy()); Y.append(y.numpy())
     return np.concatenate(P), np.concatenate(Y)
+
+
+def per_of(h, class_names):
+    return [h.get(f"val_{c}", float("nan")) for c in class_names]
 
 
 def mean_map(P, Y):
@@ -229,6 +269,23 @@ def train(a):
                 break
         json.dump(hist, open(os.path.join(run_dir, "history.json"), "w"), indent=1)
     print(f"[ft] best val_mAP {best:.4f} at epoch {best_ep} -> {run_dir}/best.pt")
+    if a.eval_after:
+        del opt, tr_loader
+        ck = torch.load(os.path.join(run_dir, "best.pt"), map_location="cpu")
+        model.load_state_dict(ck["state"], strict=False)
+        res = {"run": a.run, "model": a.model, "unfreeze": a.unfreeze, "best_epoch": best_ep, "val_mAP": best,
+               "val": dict(zip(class_names, per_of(hist[best_ep], class_names)))}
+        evals = [("test", a.cache, {"test"})] + ([("heldout", a.heldout_cache, None)] if a.heldout_cache else [])
+        for name, cache, splits in evals:
+            vids = open_cache(cache, splits)
+            P, Y = predict(model, DataLoader(Clips(vids, centres(vids, a.val_stride), a.frames),
+                                             batch_size=a.batch_size * 2, num_workers=a.workers, pin_memory=True), device)
+            m, per = mean_map(P, Y)
+            res[f"{name}_mAP"] = m
+            res[name] = {c: float(v) for c, v in zip(class_names, per)}
+            print(f"[ft] {name} clip mAP {m:.4f}  " + " ".join(f"{c[:6]}={v:.2f}" for c, v in zip(class_names[1:], per[1:])),
+                  flush=True)
+        json.dump(res, open(os.path.join(run_dir, "eval.json"), "w"), indent=1)
 
 
 # --------------------------------------------------------------------------------------------- export
@@ -300,6 +357,8 @@ def main():
     ap.add_argument("--stride", type=int, default=4)
     ap.add_argument("--workers", type=int, default=24)
     ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--eval-after", action="store_true",
+                    help="after training: clip mAP of the best checkpoint on test (+ --heldout-cache) at --val-stride")
     a = ap.parse_args()
     (train if a.mode == "train" else export)(a)
 
