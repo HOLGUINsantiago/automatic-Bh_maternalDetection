@@ -30,6 +30,7 @@ from typing import Dict, List
 import numpy as np
 import pandas as pd
 
+from .postprocess import apply as apply_post, load_params
 from .predict import PKG_ROOT, RELIABILITY, bouts, parse_name, pick_thresholds, sigmoid
 
 MEASURES = {"pct_time": "% tiempo", "n_bouts_per_min": "bouts/min", "mean_bout_s": "duración media bout (s)"}
@@ -65,13 +66,13 @@ def boot_ci(a: np.ndarray, b: np.ndarray, n: int = 2000, seed: int = 0):
     return float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
 
 
-def analyse(name: str, data, thr: np.ndarray, class_names: List[str], step_s: float):
+def analyse(name: str, data, thr: np.ndarray, class_names: List[str], step_s: float, post=None):
     rows = []
     for key, (P, Y) in data.items():
         meta = parse_name(key)
         if meta["condition"] not in ("CONT", "LBN"):
             continue
-        pred = (P >= thr.reshape(1, -1)).astype(np.int8)
+        pred = apply_post(P, thr, post) if post else (P >= thr.reshape(1, -1)).astype(np.int8)
         for k, c in enumerate(class_names):
             if c == "background":
                 continue
@@ -102,7 +103,7 @@ def analyse(name: str, data, thr: np.ndarray, class_names: List[str], step_s: fl
     return df, pd.DataFrame(summ)
 
 
-def frame_metrics(data, class_names, thr) -> pd.DataFrame:
+def frame_metrics(data, class_names, thr, post=None) -> pd.DataFrame:
     from .metrics import per_class_map_auroc
     rows = []
     for cond in ("CONT", "LBN"):
@@ -111,7 +112,8 @@ def frame_metrics(data, class_names, thr) -> pd.DataFrame:
             continue
         P = np.concatenate([data[k][0] for k in ks]); Y = np.concatenate([data[k][1] for k in ks])
         mm = per_class_map_auroc(P, Y)
-        pred = P >= thr.reshape(1, -1)
+        pred = (np.concatenate([apply_post(data[k][0], thr, post) for k in ks]) if post
+                else (P >= thr.reshape(1, -1)).astype(np.int8)).astype(bool)
         for i, c in enumerate(class_names):
             if c == "background":
                 continue
@@ -135,10 +137,13 @@ def main():
     ap.add_argument("--thresholds-file", default="results/champion_thresholds.json")
     ap.add_argument("--stride", type=int, default=4)
     ap.add_argument("--fps", type=float, default=30.0)
+    ap.add_argument("--postprocess", default="", help="bout post-processing JSON (postprocess fit)")
+    ap.add_argument("--tag", default="", help="suffix of the output files (condition_bias_report<_tag>.md ...)")
     a = ap.parse_args()
 
     thr_file = a.thresholds_file if os.path.isabs(a.thresholds_file) else os.path.join(PKG_ROOT, a.thresholds_file)
     class_names = json.load(open(thr_file, encoding="utf-8"))["class_names"]
+    post = load_params(os.path.join(PKG_ROOT, a.postprocess), class_names) if a.postprocess else None
     step_s = a.stride / a.fps
     all_rows, all_summ, lines = [], [], []
     lines += ["# ¿Distorsiona el modelo la comparación LBN vs CONT?", "",
@@ -155,13 +160,13 @@ def main():
             continue
         thr, desc = pick_thresholds(a.thresholds, [p for p, _ in data.values()], thr_file, len(class_names))
         name = f"{feat}:{split}"
-        df, summ = analyse(name, data, thr, class_names, step_s)
+        df, summ = analyse(name, data, thr, class_names, step_s, post)
         all_rows.append(df); all_summ.append(summ)
         conds = df.drop_duplicates("video").groupby("condition").agg(videos=("video", "size"), cages=("cage", "nunique"))
-        lines += [f"## {name}", "", f"Umbrales: {desc}. " +
+        lines += [f"## {name}", "", f"Umbrales: {desc}. " + (f"Posprocesado de bouts: {a.postprocess}. " if post else "") +
                   ", ".join(f"{r.Index}: {r.videos} vídeos / {r.cages} cages" for r in conds.itertuples()), ""]
 
-        fm = frame_metrics(data, class_names, thr).pivot(index="behavior", columns="condition", values=["mAP", "F1"])
+        fm = frame_metrics(data, class_names, thr, post).pivot(index="behavior", columns="condition", values=["mAP", "F1"])
         lines += ["### Calidad por frame según condición", "", "| clase | fiabilidad | mAP CONT | mAP LBN | F1 CONT | F1 LBN |",
                   "|---|---|---|---|---|---|"]
         for c in [c for c in class_names if c != "background"]:
@@ -181,9 +186,10 @@ def main():
 
     if not all_summ:
         raise SystemExit("[bias] nothing analysed")
-    out_md = os.path.join(PKG_ROOT, "results", "condition_bias_report.md")
-    pd.concat(all_rows).to_csv(os.path.join(PKG_ROOT, "results", "condition_bias_per_video.csv"), index=False)
-    pd.concat(all_summ).to_csv(os.path.join(PKG_ROOT, "results", "condition_bias_summary.csv"), index=False)
+    sfx = f"_{a.tag}" if a.tag else ""
+    out_md = os.path.join(PKG_ROOT, "results", f"condition_bias_report{sfx}.md")
+    pd.concat(all_rows).to_csv(os.path.join(PKG_ROOT, "results", f"condition_bias_per_video{sfx}.csv"), index=False)
+    pd.concat(all_summ).to_csv(os.path.join(PKG_ROOT, "results", f"condition_bias_summary{sfx}.csv"), index=False)
     with open(out_md, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"[bias] -> {out_md}")

@@ -1,8 +1,14 @@
 """Deployment inference: raw videos (no labels needed) -> per-frame ethograms + per-video summary.
 
-Runs the full champion pipeline on any folder of videos:
-    backbone (R(2+1)D clip model, stride-4 per-frame logits)  ->  temporal head (Transformer)
-    ->  per-class thresholds  ->  CSVs ready for R.
+Runs a full pipeline on any folder of videos (--engine):
+  vjepa     V-JEPA 2 ViT-L fine-tuned (16x2-frame clips @256 px, one every 8 frames) -> temporal head
+            (Transformer) -> per-class thresholds -> bout post-processing. Best model (test mAP 0.773,
+            held-out 0.575). Needs a GPU with >= 8 GB and the DGX checkpoints (see VJEPA below).
+  champion  R(2+1)D clip model (stride-4 per-frame logits) -> temporal head -> thresholds. Previous
+            model (0.707 / 0.460); runs on a laptop GPU.
+    -> CSVs ready for R.
+
+    python -m behavior_trainer.predict --engine vjepa --videos /path/videos --out predictions/cohorte4
 
     python -m behavior_trainer.predict --videos "G:/LBN/Videos_supp_cohorte_4_1hour" --out predictions/cohorte4
     python -m behavior_trainer.predict --videos a.avi b.mp4 --out preds --thresholds auto
@@ -58,6 +64,17 @@ CHAMPION = {
     "thresholds_file": "results/champion_thresholds.json",
     "stride": 4,   # extract_stride the temporal head was trained on -- do not change
 }
+# Fine-tuned V-JEPA 2 (results/compare_vjepa2l_ft_e4.md). Checkpoints live on the DGX
+# (~/santiago/LBN/behavior_trainer/results/checkpoints); best.pt holds the fine-tuned blocks + head.
+VJEPA = {
+    "ft_ckpt": "results/checkpoints/vjepa2l_ft_e4/best.pt",
+    "temporal_ckpt": "results/checkpoints/temporal_vjepa2l_ft_e4_transformer/best.ckpt",
+    "temporal_kind": "transformer",
+    "thresholds_file": "results/vjepa_ft_thresholds.json",
+    "postprocess": "results/postprocess_vjepa2l_ft_e4.json",
+    "stride": 4,        # row grid of the temporal head -- do not change
+    "clip_stride": 8,   # one V-JEPA clip every 8 frames (as in training export) -- do not change
+}
 VIDEO_EXT = (".mp4", ".avi", ".mov", ".mkv")
 
 # Per-class reliability of the champion for LBN vs CONT comparisons: frame-level mAP (in-dist test /
@@ -69,6 +86,16 @@ RELIABILITY = {
     "Selfgrooming": "underestimated in LBN (shrinks the LBN>CONT effect)",
     "Build": "BIASED by condition (under in CONT, over in LBN)",
     "Groomingpups": "NOT reliable", "Carryingpups": "do not use", "Kicking": "do not use",
+}
+# Same for the fine-tuned V-JEPA + bout post-processing (condition_bias_report_vjft_post.md).
+RELIABILITY_VJEPA = {
+    "Onnest": "reliable", "Offnest": "reliable",
+    "ABN": "reliable for % time; bout durations noisy",
+    "Eat_drink": "reliable in known cages; check on new cohorts",
+    "Selfgrooming": "% time ok; mean bout duration underestimated in LBN",
+    "Build": "% time and bout counts ok",
+    "Groomingpups": "slightly overestimated in LBN; unreliable on new cages",
+    "Carryingpups": "do not use", "Kicking": "do not use",
 }
 
 
@@ -255,6 +282,72 @@ def backbone_logits(lit, aug, path: str, num_images: int, stride: int, resize: i
     return logits, int(stats.get("n_frames", 0))
 
 
+def load_vjepa(ft_ckpt: str, device):
+    from .finetune_vjepa import VJEPAClassifier
+    ck = torch.load(ft_ckpt, map_location="cpu", weights_only=False)
+    targs = ck["args"]
+    model = VJEPAClassifier(targs["model"], len(ck["class_names"]), targs["unfreeze"], grad_ckpt=False)
+    missing = set(ck["state"]) - set(model.state_dict())
+    if missing:
+        raise SystemExit(f"[predict] {ft_ckpt}: unknown keys {sorted(missing)[:5]}")
+    model.load_state_dict(ck["state"], strict=False)
+    return model.to(device).eval(), list(ck["class_names"]), targs
+
+
+@torch.no_grad()
+def vjepa_features(model, path: str, n: int, stride: int, clip_stride: int, frames: int, batch_size: int,
+                   device) -> np.ndarray:
+    """(T, D+K) [pooled embedding, clip logits] on the row grid 0, stride, ... < n (as finetune_vjepa export)."""
+    from .extract_vjepa import iter_clips as vj_clips
+    from .finetune_vjepa import prep
+    q: "queue.Queue" = queue.Queue(maxsize=4 * batch_size)
+    err: List[BaseException] = []
+
+    import cv2
+
+    def jpeg_roundtrip(clip):
+        # the model was fine-tuned / evaluated on JPEG-q90 frames (frame_cache): show it the same
+        out = np.empty_like(clip)
+        for i, fr in enumerate(clip):
+            enc = cv2.imencode(".jpg", fr[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])[1]
+            out[i] = cv2.imdecode(enc, cv2.IMREAD_COLOR)[:, :, ::-1]
+        return out
+
+    def producer():
+        try:
+            for ci, clip in vj_clips(path, n, clip_stride, frames, 2, 256):
+                q.put((ci, jpeg_roundtrip(clip)))
+        except BaseException as e:
+            err.append(e)
+        finally:
+            q.put(None)
+
+    threading.Thread(target=producer, daemon=True).start()
+    outs, batch = [], []
+
+    def flush():
+        x = torch.from_numpy(np.stack(batch, 0))
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            logits, emb = model(prep(x, device, False))
+        outs.append(torch.cat([emb.float(), logits.float()], 1).cpu().numpy())
+        batch.clear()
+
+    while True:
+        item = q.get()
+        if item is None:
+            break
+        batch.append(item[1])
+        if len(batch) == batch_size:
+            flush()
+    if batch:
+        flush()
+    if err:
+        raise err[0]
+    F = np.concatenate(outs, 0).astype(np.float16).astype(np.float32)   # same precision as the training cache
+    rows = np.minimum(np.arange(0, n, stride) // clip_stride, len(F) - 1)
+    return F[rows]
+
+
 # --------------------------------------------------------------------------- thresholds
 def sigmoid(x: np.ndarray) -> np.ndarray:
     return 1.0 / (1.0 + np.exp(-np.clip(x, -30, 30)))
@@ -314,7 +407,7 @@ def bouts(b: np.ndarray) -> np.ndarray:
 
 
 def write_outputs(stem: str, vdir: str, probs: np.ndarray, thr: np.ndarray, class_names: List[str],
-                  stride: int, fps: float, n_frames: int) -> List[dict]:
+                  stride: int, fps: float, n_frames: int, post=None, reliability=None) -> List[dict]:
     centres = np.arange(probs.shape[0]) * stride
     pd.DataFrame(probs, columns=class_names).assign(frame=centres, time_s=np.round(centres / fps, 3)) \
         .set_index("frame").to_csv(os.path.join(vdir, f"{stem}_probs.csv"), float_format="%.4f")
@@ -322,7 +415,11 @@ def write_outputs(stem: str, vdir: str, probs: np.ndarray, thr: np.ndarray, clas
     # every frame f takes the decision of centre (f // stride) -- same convention as the GUI
     n = max(n_frames, int(centres[-1]) + 1) if len(centres) else n_frames
     idx = np.minimum(np.arange(n) // stride, probs.shape[0] - 1)
-    binary = (probs[idx] >= thr.reshape(1, -1)).astype(np.int8)
+    if post:                                   # bout post-processing runs on the row grid
+        from .postprocess import apply as apply_post
+        binary = apply_post(probs, thr, post)[idx]
+    else:
+        binary = (probs[idx] >= thr.reshape(1, -1)).astype(np.int8)
     pd.DataFrame(binary, columns=class_names).to_csv(os.path.join(vdir, f"{stem}_predictions.csv"))
 
     rows, meta = [], parse_name(stem)
@@ -330,7 +427,7 @@ def write_outputs(stem: str, vdir: str, probs: np.ndarray, thr: np.ndarray, clas
         if c == "background":
             continue
         b = bouts(binary[:, k])
-        rows.append({"video": stem, **meta, "behavior": c, "reliability": RELIABILITY.get(c, ""),
+        rows.append({"video": stem, **meta, "behavior": c, "reliability": (reliability or RELIABILITY).get(c, ""),
                      "n_frames": n, "duration_s": round(n / fps, 2),
                      "pct_time": round(100.0 * binary[:, k].mean(), 3) if n else 0.0,
                      "n_bouts": int(len(b)),
@@ -344,13 +441,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--videos", nargs="+", help="video files and/or folders (searched recursively)")
     ap.add_argument("--out", help="output folder")
+    ap.add_argument("--engine", default="champion", choices=["champion", "vjepa"],
+                    help="vjepa = fine-tuned V-JEPA 2 (best; GPU >= 8 GB), champion = previous R(2+1)D model")
     ap.add_argument("--thresholds", default="val", help="val | fixed | auto | path/to/thresholds.json")
+    ap.add_argument("--postprocess", default=None,
+                    help="bout post-processing JSON; default: the engine's (vjepa) / none (champion); 'none' disables")
+    ap.add_argument("--vjepa-ckpt", default=VJEPA["ft_ckpt"])
     ap.add_argument("--model", default=CHAMPION["model"])
     ap.add_argument("--augmentation", default=CHAMPION["augmentation"])
     ap.add_argument("--backbone-ckpt", default=CHAMPION["backbone_ckpt"])
-    ap.add_argument("--temporal-ckpt", default=CHAMPION["temporal_ckpt"])
-    ap.add_argument("--temporal-kind", default=CHAMPION["temporal_kind"], choices=["transformer", "mstcn"])
-    ap.add_argument("--thresholds-file", default=CHAMPION["thresholds_file"])
+    ap.add_argument("--temporal-ckpt", default=None, help="default: the engine's")
+    ap.add_argument("--temporal-kind", default="transformer", choices=["transformer", "mstcn"])
+    ap.add_argument("--thresholds-file", default=None, help="default: the engine's")
     ap.add_argument("--stride", type=int, default=CHAMPION["stride"],
                     help="analyse every Nth frame (must match the temporal head's training stride: 4)")
     ap.add_argument("--batch-size", type=int, default=16)
@@ -359,6 +461,15 @@ def main():
     ap.add_argument("--build-thresholds", metavar="SEQ_FEAT",
                     help="build --thresholds-file from results/features/<SEQ_FEAT> and exit")
     a = ap.parse_args()
+    E = VJEPA if a.engine == "vjepa" else CHAMPION
+    a.temporal_ckpt = a.temporal_ckpt or E["temporal_ckpt"]
+    a.thresholds_file = a.thresholds_file or E["thresholds_file"]
+    if a.postprocess is None:
+        a.postprocess = E.get("postprocess")
+    if a.postprocess == "none":
+        a.postprocess = None
+    if a.engine == "vjepa":
+        a.stride = VJEPA["stride"]
 
     thr_file = _abs(a.thresholds_file)
     if a.build_thresholds:
@@ -393,21 +504,33 @@ def main():
         if os.path.isfile(npz) and not a.overwrite:
             print(f"[predict] {i+1}/{len(videos)} {stem}: cached")
             continue
-        if lit is None:
-            lit, aug, class_names, num_images, resize = load_backbone(
-                a.model, a.augmentation, _abs(a.backbone_ckpt), device)
         t0 = time.time()
-        fps, _ = video_meta(path)
-        bl, n_frames = backbone_logits(lit, aug, path, num_images, a.stride, resize, a.batch_size, device, a.amp)
+        if a.engine == "vjepa":
+            if lit is None:
+                lit, class_names, targs = load_vjepa(_abs(a.vjepa_ckpt), device)
+            fps, n_frames = video_meta(path)
+            if n_frames <= 0:
+                print(f"[predict] WARNING: unknown frame count, skipping {path}")
+                stems.pop(); cache.pop(stem)
+                continue
+            bl = vjepa_features(lit, path, n_frames, a.stride, VJEPA["clip_stride"], targs["frames"],
+                                a.batch_size, device)
+        else:
+            if lit is None:
+                lit, aug, class_names, num_images, resize = load_backbone(
+                    a.model, a.augmentation, _abs(a.backbone_ckpt), device)
+            fps, _ = video_meta(path)
+            bl, n_frames = backbone_logits(lit, aug, path, num_images, a.stride, resize, a.batch_size, device, a.amp)
         if bl.shape[0] == 0:
             print(f"[predict] WARNING: no frames decoded from {path}")
             stems.pop(); cache.pop(stem)
             continue
         if head is None:
-            head = load_temporal_head(_abs(a.temporal_ckpt), a.temporal_kind, bl.shape[1], bl.shape[1], device)
+            head = load_temporal_head(_abs(a.temporal_ckpt), a.temporal_kind, bl.shape[1], len(class_names), device)
         x = torch.from_numpy(bl).unsqueeze(0).to(device)
         seq = run_temporal_head(head, x).squeeze(0).transpose(0, 1).cpu().numpy()
-        np.savez_compressed(npz, backbone_logits=bl.astype(np.float32), logits=seq.astype(np.float32),
+        stage1 = bl[:, -len(class_names):] if a.engine == "vjepa" else bl     # clip logits only (not embeddings)
+        np.savez_compressed(npz, backbone_logits=stage1.astype(np.float32), logits=seq.astype(np.float32),
                             stride=a.stride, fps=fps, n_frames=n_frames, source=path,
                             class_names=np.array(class_names))
         print(f"[predict] {i+1}/{len(videos)} {stem}: {bl.shape[0]} steps, {time.time()-t0:.0f}s")
@@ -422,19 +545,27 @@ def main():
     print(f"[predict] thresholds: {thr_desc}")
     print("           " + ", ".join(f"{c}={t:.2f}" for c, t in zip(class_names, thr)))
 
+    post = None
+    if a.postprocess:
+        from .postprocess import load_params
+        post = load_params(_abs(a.postprocess), class_names)
+        print(f"[predict] bout post-processing: {a.postprocess} ({len(post)} classes)")
+    reliability = RELIABILITY_VJEPA if a.engine == "vjepa" else RELIABILITY
     rows = []
     for s, d in data.items():
         rows += write_outputs(s, os.path.join(a.out, s), probs[s], thr, class_names,
-                              int(d["stride"]), float(d["fps"]), int(d["n_frames"]))
+                              int(d["stride"]), float(d["fps"]), int(d["n_frames"]), post, reliability)
     pd.DataFrame(rows).to_csv(os.path.join(a.out, "summary.csv"), index=False)
     with open(os.path.join(a.out, "run_info.json"), "w", encoding="utf-8") as f:
-        json.dump({"date": time.strftime("%Y-%m-%d %H:%M"), "videos": len(data),
-                   "model": a.model, "augmentation": a.augmentation,
-                   "backbone_ckpt": a.backbone_ckpt, "temporal_ckpt": a.temporal_ckpt,
+        json.dump({"date": time.strftime("%Y-%m-%d %H:%M"), "videos": len(data), "engine": a.engine,
+                   "model": a.model if a.engine == "champion" else "vjepa2-vitl-fpc64-256 fine-tuned",
+                   "augmentation": a.augmentation if a.engine == "champion" else None,
+                   "backbone_ckpt": a.backbone_ckpt if a.engine == "champion" else a.vjepa_ckpt,
+                   "temporal_ckpt": a.temporal_ckpt, "postprocess": a.postprocess,
                    "temporal_kind": a.temporal_kind, "stride": a.stride,
                    "thresholds_mode": thr_desc,
                    "thresholds": dict(zip(class_names, [round(float(t), 4) for t in thr])),
-                   "reliability": RELIABILITY}, f, indent=2)
+                   "reliability": reliability}, f, indent=2)
     print(f"[predict] done -> {os.path.join(a.out, 'summary.csv')}")
 
 

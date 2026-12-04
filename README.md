@@ -16,13 +16,46 @@ y análisis biológico posterior (R) de los etogramas resultantes.
 
 ## 1. Estado actual y fiabilidad por clase
 
+### Modelo vigente (desde diciembre 2026): V-JEPA 2 fine-tuneado
+
+**V-JEPA 2 ViT-L fine-tuneado** (últimos 12 de 24 bloques + cabeza de *attentive pooling*, clips de
+16×2 frames a 256 px) **+ cabeza temporal Transformer + posprocesado de bouts** ajustado en val.
+Se entrena y se ejecuta en el DGX (sección 4.1). Informes:
+[`compare_vjepa2l_ft_e4.md`](behavior_trainer/results/compare_vjepa2l_ft_e4.md) (mAP) y
+[`condition_bias_report_vjft_post.md`](behavior_trainer/results/condition_bias_report_vjft_post.md) (sesgo).
+
+mAP calculado igual para los dos modelos, juntando los frames de todos los vídeos del conjunto:
+
+| Clase | Campeón anterior test → V-JEPA ft | Campeón anterior held-out → V-JEPA ft | Sesgo LBN vs CONT (V-JEPA ft + posprocesado, test) |
+|---|---|---|---|
+| Onnest | 0.995 → **0.998** | 0.955 → **0.966** | Ninguno en % tiempo ni duración de bouts |
+| Offnest | 0.993 → **0.999** | 0.935 → **0.973** | Ninguno en % tiempo; duración media de bout sobreestimada en LBN |
+| ABN | 0.895 → 0.890 | 0.881 → **0.899** | Ninguno significativo (IC amplio) |
+| Eat_drink | 0.961 → **0.993** | 0.627 → **0.672** | Ninguno en test (el campeón: +11 pts en LBN) |
+| Selfgrooming | 0.727 → **0.816** | 0.154 → **0.436** | % tiempo ok; duración media de bout infraestimada en LBN |
+| Build | 0.707 → **0.813** | 0.108 → **0.608** | Ninguno (el campeón invertía el signo) |
+| Groomingpups | 0.376 → **0.675** | 0.021 → 0.039 | +3 pts en LBN; no fiable en cages nuevas |
+| Carryingpups | 0.002 → 0.001 | 0.001 → 0.010 | No usar |
+| Kicking | n/a | n/a | No usar |
+| **Media** | 0.707 → **0.773** | 0.460 → **0.575** | |
+
+- El **posprocesado de bouts** (suavizado + relleno de huecos + duración mínima por clase, ajustado en
+  val) reduce el error en bouts/min de 1,29 a 0,38 en test y de 2,47 a 0,52 en held-out, sin cambiar el
+  % de tiempo. Corrige la fragmentación que invertía el efecto LBN/CONT en número de bouts.
+- Las fusiones con el campeón (promedio o cabeza conjunta) no mejoran al V-JEPA solo
+  ([`compare_fusion_vjepa2l_ft_e4_heldout.md`](behavior_trainer/results/compare_fusion_vjepa2l_ft_e4_heldout.md)).
+- Held-out son solo 5 cages (2 CONT, 3 LBN): sirve como señal, no como prueba.
+
+### Modelo anterior: campeón R(2+1)D (referencia)
+
 Modelo campeón: **R(2+1)D 3D (augmentation `versatile`) + cabeza temporal Transformer**
-(`SEQ_r2plus1d_versatile`). Métrica principal: **mAP** (sin umbral); los umbrales se ajustan en
-validación, nunca en test.
+(`SEQ_r2plus1d_versatile`). Sigue disponible con `predict --engine champion` y corre en el portátil.
+Métrica principal: **mAP** (sin umbral); los umbrales se ajustan en validación, nunca en test.
 
 La columna **Sesgo LBN vs CONT** sale de [`condition_bias_report.md`](behavior_trainer/results/condition_bias_report.md).
 Indica si el error del modelo es distinto según la condición, lo que deformaría la comparación biológica
-aunque el mAP sea alto.
+aunque el mAP sea alto. (Los mAP held-out de esta tabla son medias por vídeo; no son comparables con la
+tabla de arriba, que junta frames.)
 
 | Clase | mAP test (in-dist) | mAP held-out (cages C4) | Sesgo LBN vs CONT (% tiempo, test) | Uso para comparar LBN vs CONT |
 |---|---|---|---|---|
@@ -133,8 +166,26 @@ Todos los comandos se ejecutan desde `behavior_trainer/` con `conda activate beh
 Detalle completo en [`behavior_trainer/README.md`](behavior_trainer/README.md).
 
 ### 4.1 Predecir vídeos nuevos (sin anotar)
+
+**Con el modelo vigente (V-JEPA fine-tuneado), en el DGX:** copia los vídeos al DGX y lanza
+
 ```bash
-python -m behavior_trainer.predict --videos "G:/LBN/Videos_supp_cohorte_4_1hour" --out predictions/cohorte4
+ssh dgx
+cd ~/santiago/LBN/behavior_trainer
+VIDEOS=~/santiago/LBN/videos_nuevos OUT=~/santiago/LBN/predictions/cohorte5 sbatch scripts/dgx/predict.sbatch
+```
+
+- Usa los checkpoints de `results/checkpoints/vjepa2l_ft_e4/` y `temporal_vjepa2l_ft_e4_transformer/`,
+  los umbrales `results/vjepa_ft_thresholds.json` y el posprocesado `results/postprocess_vjepa2l_ft_e4.json`.
+- Unos 15–20 s por vídeo de 1 min en una A100. Verificado: idéntico al pipeline de evaluación
+  (Δ máx. 0,0002 en probabilidad).
+- Entorno del DGX: `~/santiago/LBN/env` (aislado del `~/.local` de la cuenta compartida; usa siempre
+  `PYTHONNOUSERSITE=1`, como hacen los scripts de `scripts/dgx/`).
+- Las salidas son las mismas que con el modelo anterior (abajo).
+
+**Con el modelo anterior (campeón R(2+1)D), en el portátil:**
+```bash
+python -m behavior_trainer.predict --engine champion --videos "G:/LBN/Videos_supp_cohorte_4_1hour" --out predictions/cohorte4
 ```
 - **Entrada:** carpetas (búsqueda recursiva) o ficheros `.mp4`/`.avi`. Los `.avi` brutos se leen
   directamente, sin convertirlos, y los frames corruptos se rellenan.
