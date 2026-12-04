@@ -30,6 +30,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.utils.checkpoint
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 from .extract_foundation import PKG_ROOT
@@ -101,6 +102,19 @@ V21 = {
 VJEPA_REPO = os.environ.get("VJEPA_REPO", os.path.expanduser("~/santiago/LBN/vjepa2_repo"))
 VJEPA_WEIGHTS = os.environ.get("VJEPA_WEIGHTS", os.path.expanduser("~/santiago/LBN/weights"))
 
+# External comparators. VideoMAE V2 (--model vmae2:<repo>): models/videomae_v2.py + pinned HF weights;
+# 224 px / patch 14 / 16 frames with fixed sin-cos positions -> clips are resized to 224 inside the forward.
+VMAE2_REV = {"OpenGVLab/VideoMAEv2-giant": "d27568eb41ccb2d41bb191fc2e3fe5aad74942d4"}
+
+
+def _resize(x, size: int):
+    """(B, T, C, H, W) -> (B, T, C, size, size), bilinear with antialiasing."""
+    if x.shape[-1] == size and x.shape[-2] == size:
+        return x
+    B, T = x.shape[:2]
+    y = F.interpolate(x.flatten(0, 1), size=(size, size), mode="bilinear", antialias=True, align_corners=False)
+    return y.view(B, T, *y.shape[1:])
+
 
 def load_encoder(name: str):
     """-> (encoder, blocks ModuleList, final norm, hidden size, forward(x B,T,C,H,W) -> tokens, set_ckpt())."""
@@ -118,6 +132,15 @@ def load_encoder(name: str):
         def ckpt():
             enc.use_activation_checkpointing = True
         return enc, enc.blocks, enc.norms_block[-1], enc.embed_dim, lambda x: enc(x.permute(0, 2, 1, 3, 4)), ckpt
+    if name.startswith("vmae2:"):
+        from .models.videomae_v2 import load_videomae_v2
+        repo = name[6:]
+        vit = load_videomae_v2(repo, VMAE2_REV[repo])   # own ViT + safetensors weights (no remote code)
+
+        def ckpt():
+            vit.with_cp = True
+        fwd = lambda x: vit(_resize(x, vit.img_size).permute(0, 2, 1, 3, 4))   # noqa: E731
+        return vit, vit.blocks, vit.norm, vit.embed_dim, fwd, ckpt
     from transformers import VJEPA2Model
     m = VJEPA2Model.from_pretrained(name, attn_implementation="sdpa")
     enc = m.encoder                                    # predictor is not needed

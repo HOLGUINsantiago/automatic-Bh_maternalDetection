@@ -61,5 +61,5 @@ done
 
 echo "== comparison (reference: deployed SEQ_vjepa2l_ft_e4)"
 $PY -m behavior_trainer.compare_caches SEQ_vjepa2l_ft_e4:test "${SETS[@]}" SEQ_vjepa2l_ft_e4_heldout:all "${HSETS[@]}" \
-    --out "results/compare_${RUN}.md"
+    --out "results/compare_${RUN}_heads.md"
 echo "== done"
