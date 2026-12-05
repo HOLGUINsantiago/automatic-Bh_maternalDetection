@@ -121,7 +121,7 @@ def main(cfg: DictConfig):
 
     lit = TemporalLitModule(
         kind=cfg.temporal.kind, in_dim=in_dim, class_names=class_names, pos_weight=pos_weight,
-        head_kwargs=OmegaConf.to_container(cfg.temporal.get("kwargs", {}), resolve=True),
+        head_kwargs=OmegaConf.to_container(cfg.temporal.kwargs, resolve=True) if cfg.temporal.get("kwargs") else {},
         loss_gamma=cfg.loss_gamma, smooth_weight=cfg.smooth_weight, lr=cfg.lr, weight_decay=cfg.weight_decay,
         min_lr=cfg.min_lr, plateau_patience=cfg.plateau_patience, plateau_factor=cfg.plateau_factor,
         modality_split=cfg.get("modality_split", None), modality_drop=cfg.get("modality_drop", 0.0))
